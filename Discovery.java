@@ -5,7 +5,7 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import java.net.DatagramSocket;
+
 import java.io.IOException;
 import java.util.UUID;
 
@@ -32,7 +32,7 @@ final class Discovery {
     try{
      String fingerprint=TabletIdentity.verifiedFingerprint();
      identity.post(()->{
-      identity.setText("Tablet ID   "+fingerprint+"   •   Unpaired");
+      identity.setText("Tablet ID   "+fingerprint+"  ");
       identity.setEnabled(true);
      });
     }catch(java.security.GeneralSecurityException|IOException|RuntimeException e){
@@ -44,12 +44,19 @@ final class Discovery {
    },"tablet-identity").start();
   });
   box.addView(identity);
+  Button forget=new Button(context);
+  forget.setText("Forget paired Mac");
+  forget.setOnClickListener(v->new android.app.AlertDialog.Builder(context)
+   .setMessage("Remove the saved Mac and stop discovery?")
+   .setPositiveButton("Forget",(d,i)->{stop();context.getSharedPreferences("peers",0).edit().clear().apply();})
+   .setNegativeButton("Cancel",null).show());
+  box.addView(forget);
  }
 
- // Reserve an ephemeral port for DNS-SD. No datagrams are read or answered.
+
  private final class Registration implements NsdManager.RegistrationListener {
-  final DatagramSocket socket;
-  Registration() throws IOException { socket=new DatagramSocket(0); }
+  final Pairing pair=new Pairing(button);
+
   public void onServiceRegistered(NsdServiceInfo service){
    button.post(()->{
     if(current!=this)return;
@@ -68,28 +75,42 @@ final class Discovery {
  }
 
  private void start(){
-  try{
-   if(nsd==null)throw new IOException();
-   current=new Registration();
-   NsdServiceInfo service=new NsdServiceInfo();
-   service.setServiceName("TabView-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(java.util.Locale.ROOT));
-   service.setServiceType("_tabview._udp.");
-   service.setPort(current.socket.getLocalPort());
-   button.setText("Starting discovery… Tap to stop");
-   nsd.registerService(service,NsdManager.PROTOCOL_DNS_SD,current);
-   button.postDelayed(expiry,60000);
-  }catch(IOException|IllegalArgumentException|IllegalStateException|SecurityException e){
-   stop();
-   button.setText("Discovery unavailable. Tap to retry");
-  }
+  Registration reg=new Registration();
+  current=reg;
+  button.setText("Starting discovery… Tap to stop");
+  button.postDelayed(expiry,60000);
+  reg.pair.start(new Pairing.Events(){
+   public void finished(String result){if(current==reg){stop();button.setText(result);}}
+   public void connected(){
+    if(current!=reg)return;
+    button.removeCallbacks(expiry);
+    button.postDelayed(expiry,120000);
+    button.setText("Verifying Mac… Tap to cancel");
+   }
+   public void listening(int port){
+    if(current!=reg)return;
+    try{
+     if(nsd==null)throw new IllegalStateException();
+      NsdServiceInfo service=new NsdServiceInfo();
+      service.setServiceName("TabView-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(java.util.Locale.ROOT));
+      service.setServiceType("_tabview._tcp.");
+      service.setPort(port);
+      button.setText("Starting discovery… Tap to stop");
+      nsd.registerService(service,NsdManager.PROTOCOL_DNS_SD,current);
+     }catch(IllegalArgumentException|IllegalStateException|SecurityException e){
+      stop();
+      button.setText("Discovery unavailable. Tap to retry");
+     }
+   }
+  });
  }
  void stop(){
   Registration old=current;
   if(old==null)return;
   current=null;
   button.removeCallbacks(expiry);
-  old.socket.close();
-  try{nsd.unregisterService(old);}
+  old.pair.close();
+  try{if(nsd!=null)nsd.unregisterService(old);}
   catch(IllegalArgumentException|IllegalStateException|SecurityException ignored){}
   button.setText("Show on local network for 60 seconds");
  }

@@ -1,31 +1,30 @@
-# Wi-Fi discovery preview
+# Wi-Fi pairing preview
 
-Build with the same SDK tools as the main app using `bash preview.sh`. The preview has separate Mac and Android identifiers. Leave the USB release installed.
+Build with `bash preview.sh` using the SDK tools described in the README. Install the preview APK and open the matching Mac preview. These use separate app identifiers from the USB release. Pairing ends after verification. Video, gestures and typing still use USB.
 
-1. Connect both devices to the same trusted Wi-Fi network. Keep the tablet setup screen open.
-2. Tap **Show on local network for 60 seconds** on Android.
-3. Open **TabView Discovery** on the Mac. Choose **Later** for screen and touch permissions. Select **Find tablets** and allow local network access if requested.
-4. Match the temporary TabView name. Stop discovery on Android and check that the result disappears. Both sides expire after 60 seconds.
+## First pairing
 
-The Android app advertises a temporary DNS-SD name using NsdManager. The Mac browses with Network.framework. The UDP port is reserved only for the advertisement. No application data is processed. Other devices can imitate the name. Never use it to authorise access. Guest networks may block multicast or isolate clients.
+1. Use the same trusted Wi-Fi network on both devices. Open the preview setup screen on the tablet and tap **Show on local network for 60 seconds**.
+2. Open **TabView Discovery** on the Mac. Choose **Later** for display and touch permissions. Click **Find tablets**. Allow local network access if requested.
+3. Check the temporary tablet name. Only one tablet should advertise at a time. Click **Pair**. macOS may request Keychain access for the preview, particularly after a rebuild. Complete signing within 60 seconds.
+4. Compare all six groups on both screens. Select **Codes match** on both devices only if every group matches. Otherwise cancel. The discovery name alone cannot identify a trusted device.
+5. Repeat steps 1 to 3 after restarting. Expect **Mac verified** on Android and **Tablet verified** on macOS. Keychain approval may still be needed.
 
-For a Mac-only check, compile and run the local Bonjour fixture.
+To change devices use **Forget tablet** and **Forget paired Mac**. Forgetting removes the saved peer key. It keeps the local identity. If one side has lost its saved peer, compare codes again. A changed key requires explicitly forgetting the previous pairing.
+
+## How verification works
+
+The tablet advertises a random Bonjour name on `_tabview._tcp` and opens a temporary TLS 1.3 listener. The Mac checks the tablet's P-256 public key against the saved key when present. First contact is provisional. The Mac signs a protocol label, both public keys and a fresh tablet challenge. The tablet verifies the signature and checks any saved Mac key. The comparison code contains the first 96 bits of the SHA-256 digest of that message. The apps store full peer public keys after approval. This preview supports one peer and one connection attempt at a time.
+
+The Android TLS identity uses a separate Android Keystore alias because the TLS provider needs to sign precomputed digests. The Mac identity lives in Keychain. Neither private key is advertised. The identity buttons display local fingerprints, which differ between devices.
+
+## Tests
+
+Run `bash tests/interop.sh` for the offline signature suite or add `--device` for Android with ADB and d8 on PATH. Stop other tablet advertisements before running the single-service Mac fixture.
 
 ```sh
-clang -fobjc-arc -fmodules -framework Cocoa -framework Network TestDiscovery.m -o /tmp/tabview-discovery-test
+clang -fobjc-arc -fmodules -framework Cocoa -framework Network -framework Security TestDiscovery.m -o /tmp/tabview-discovery-test
 /tmp/tabview-discovery-test
 ```
 
-## Tablet identity
-
-Tap **Show tablet identity** in the preview to create or reuse an Android Keystore signing key. The button displays the first 128 bits of the public key's SHA-256 fingerprint after a local signature check. The ID stays off Bonjour. The temporary discovery name changes on each search.
-
-This tests local key possession only. The Mac has no trusted key yet. Future pairing must authenticate the full keys on both devices. To check persistence, stop the preview process, reopen it and compare the displayed IDs.
-
-## Mac identity
-
-Click **Show Mac identity** to create or reuse a P-256 signing key in the login Keychain. The preview and main app use different key tags. The Mac verifies a local signature and displays the first 128 bits of the SHA-256 digest of its public key in SubjectPublicKeyInfo format. The two devices each have their own fingerprint.
-
-Run the preview executable with `--check-identity` twice to check persistence. This creates the key if necessary. Access after rebuilding an ad hoc signed app may require Keychain approval. No pairing or network signing is enabled.
-
-Run `bash tests/interop.sh` on macOS to test both signature directions offline with temporary keys. The Java side uses the desktop JVM. This does not pair devices or establish trust.
+Guest Wi-Fi may isolate clients. A failed attempt can require restarting discovery. This prototype has not undergone an independent security review.

@@ -1,3 +1,4 @@
+#pragma once
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
 

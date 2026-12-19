@@ -16,7 +16,7 @@ int main(void){@autoreleasepool{
  d.button=[NSButton new];d.status=[NSTextField labelWithString:@""];
  [d toggle:nil];
  DNSServiceRef test=NULL;
- if(DNSServiceRegister(&test,0,kDNSServiceInterfaceIndexLocalOnly,"TabView-9AB2","_tabview._udp","local.",NULL,htons(55123),0,NULL,NULL,NULL))return 1;
+ if(DNSServiceRegister(&test,0,kDNSServiceInterfaceIndexLocalOnly,"TabView-9AB2","_tabview._tcp","local.",NULL,htons(55123),0,NULL,NULL,NULL))return 1;
  BOOL found=waitFor(d.status,@"TabView-9AB2 found");
  DNSServiceRefDeallocate(test);
  BOOL gone=waitFor(d.status,@"Searching");

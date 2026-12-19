@@ -1,8 +1,8 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import "Drag.h"
-#import "Discovery.h"
 #import "MacIdentity.h"
+#import "Discovery.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <arpa/inet.h>
 #import <unistd.h>
@@ -87,10 +87,17 @@ static NSString *adb(NSArray *args){
  identity.frame=NSMakeRect(19,18,175,35);[self.win.contentView addSubview:identity];
  self.discovery=[TVDiscovery new];
  self.discovery.button=[NSButton buttonWithTitle:@"Find tablets" target:self.discovery action:@selector(toggle:)];
+ self.discovery.window=self.win;
+ self.discovery.pairButton=[NSButton buttonWithTitle:@"Pair" target:self.discovery action:@selector(pair:)];
+ self.discovery.pairButton.enabled=NO;
+ self.discovery.pairButton.frame=NSMakeRect(352,189,92,35);
+ [self.win.contentView addSubview:self.discovery.pairButton];
+ NSButton *forget=[NSButton buttonWithTitle:@"Forget tablet" target:self.discovery action:@selector(forget:)];
+ forget.frame=NSMakeRect(252,62,185,30);[self.win.contentView addSubview:forget];
  self.discovery.button.frame=NSMakeRect(19,189,136,35);
  self.discovery.status=[NSTextField labelWithString:@"Discovery off"];
  self.discovery.status.font=[NSFont systemFontOfSize:12];
- self.discovery.status.frame=NSMakeRect(168,194,270,22);
+ self.discovery.status.frame=NSMakeRect(154,194,195,22);
  self.discovery.status.alignment=NSTextAlignmentRight;
  [self.win.contentView addSubview:self.discovery.button];
  [self.win.contentView addSubview:self.discovery.status];
@@ -143,8 +150,8 @@ static NSString *adb(NSArray *args){
   dispatch_async(dispatch_get_main_queue(),^{
    sender.enabled=YES;
    NSAlert *alert=[NSAlert new];
-   alert.messageText=fingerprint?@"Mac identity • Unpaired":@"Mac identity unavailable";
-   alert.informativeText=fingerprint?[fingerprint stringByAppendingString:@"\n\nThis identifies your Mac. No tablet has been authorised."]:@"Check Keychain access and try again.";
+   alert.messageText=fingerprint?@"Mac identity":@"Mac identity unavailable";
+   alert.informativeText=fingerprint?[fingerprint stringByAppendingString:@"\n\nThis identifies your Mac. Check pairing status separately."]:@"Check Keychain access and try again.";
    [alert beginSheetModalForWindow:self.win completionHandler:nil];
   });
  });

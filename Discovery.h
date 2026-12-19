@@ -1,15 +1,42 @@
 #import <Network/Network.h>
 
-// Discovery is passive. Never resolve, connect or give input access to a result.
+#import "Pairing.h"
 @interface TVDiscovery : NSObject
 @property(nonatomic,strong) nw_browser_t browser;
+@property(nonatomic,strong) nw_endpoint_t endpoint;
+@property(nonatomic,strong) TVPair *attempt;
+@property(nonatomic,strong) NSButton *pairButton;
+@property(nonatomic,weak) NSWindow *window;
 @property(nonatomic,strong) NSButton *button;
 @property(nonatomic,strong) NSTextField *status;
 @property(nonatomic,strong) NSTimer *timer;
 @end
 
 @implementation TVDiscovery
+-(void)forget:(id)sender{
+ NSAlert *a=[NSAlert new];a.messageText=@"Forget paired tablet?";
+ [a addButtonWithTitle:@"Cancel"];[a addButtonWithTitle:@"Forget"];
+ [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result){
+  if(result==NSAlertSecondButtonReturn){
+   [self stop:@"Tablet forgotten"];
+   [NSUserDefaults.standardUserDefaults removeObjectForKey:@"tabletPin"];
+  }
+ }];
+}
+-(void)pair:(id)sender{
+ if(!self.endpoint)return;
+ nw_endpoint_t target=self.endpoint;
+ [self stop:@"Verifying…"];
+ self.button.title=@"Cancel";
+ self.attempt=[TVPair new];self.attempt.window=self.window;self.attempt.status=self.status;
+ __weak TVDiscovery *owner=self;
+ self.attempt.finish=^(NSString *result){
+  owner.attempt=nil;owner.status.stringValue=result;owner.button.title=@"Find tablets";
+ };
+ [self.attempt start:target];
+}
 -(void)stop:(NSString *)message {
+ [self.attempt end:message];self.endpoint=nil;self.pairButton.enabled=NO;
  [self.timer invalidate]; self.timer=nil;
  nw_browser_t old=self.browser;
  self.browser=nil;
@@ -18,8 +45,8 @@
  self.status.stringValue=message;
 }
 -(void)toggle:(id)sender {
- if(self.browser){[self stop:@"Discovery off"];return;}
- nw_browse_descriptor_t desc=nw_browse_descriptor_create_bonjour_service("_tabview._udp","local.");
+ if(self.browser||self.attempt){[self stop:@"Discovery off"];return;}
+ nw_browse_descriptor_t desc=nw_browse_descriptor_create_bonjour_service("_tabview._tcp","local.");
  self.browser=nw_browser_create(desc,nw_parameters_create());
  if(!self.browser){[self stop:@"Discovery unavailable"];return;}
  self.button.title=@"Stop search";
@@ -34,7 +61,7 @@
   if(state==nw_browser_state_waiting)d.status.stringValue=@"Waiting for local network access";
   if(state==nw_browser_state_ready)d.status.stringValue=@"Searching local network…";
  });
- NSMutableSet<NSString *> *names=[NSMutableSet set];
+ NSMutableDictionary *names=[NSMutableDictionary dictionary];
  NSString *(^nameOf)(nw_browse_result_t)=^NSString *(nw_browse_result_t result){
   if(!result)return nil;
   nw_endpoint_t endpoint=nw_browse_result_copy_endpoint(result);
@@ -46,12 +73,14 @@
   TVDiscovery *d=owner;
   if(!d.browser||d.browser!=session)return;
   NSString *removed=nameOf(before), *added=nameOf(after);
-  if(removed)[names removeObject:removed];
-  if(added)[names addObject:added];
+  if(removed)[names removeObjectForKey:removed];
+  if(added)names[added]=nw_browse_result_copy_endpoint(after);
   if(!complete)return;
+  d.endpoint=names.count==1?names.allValues.firstObject:nil;
+  d.pairButton.enabled=d.endpoint!=nil;
   if(!names.count)d.status.stringValue=@"Searching local network…";
-  else if(names.count==1)d.status.stringValue=[names.anyObject stringByAppendingString:@" found • unpaired"];
-  else d.status.stringValue=[NSString stringWithFormat:@"%lu tablets found • unpaired",(unsigned long)names.count];
+  else if(names.count==1)d.status.stringValue=[names.allKeys.firstObject stringByAppendingString:@" found"];
+  else d.status.stringValue=[NSString stringWithFormat:@"%lu tablets found",(unsigned long)names.count];
  });
  nw_browser_start(self.browser);
  self.timer=[NSTimer scheduledTimerWithTimeInterval:60 repeats:NO block:^(NSTimer *t){[owner stop:@"Search ended"]; }];
