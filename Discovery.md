@@ -21,3 +21,9 @@ clang -fobjc-arc -fmodules -framework Cocoa -framework Network TestDiscovery.m -
 Tap **Show tablet identity** in the preview to create or reuse an Android Keystore signing key. The button displays the first 128 bits of the public key's SHA-256 fingerprint after a local signature check. The ID stays off Bonjour. The temporary discovery name changes on each search.
 
 This tests local key possession only. The Mac has no trusted key yet. Future pairing must authenticate the full keys on both devices. To check persistence, stop the preview process, reopen it and compare the displayed IDs.
+
+## Mac identity
+
+Click **Show Mac identity** to create or reuse a P-256 signing key in the login Keychain. The preview and main app use different key tags. The Mac verifies a local signature and displays the first 128 bits of the SHA-256 digest of its public key in SubjectPublicKeyInfo format. The two devices each have their own fingerprint.
+
+Run the preview executable with `--check-identity` twice to check persistence. This creates the key if necessary. Access after rebuilding an ad hoc signed app may require Keychain approval. No pairing or network signing is enabled.

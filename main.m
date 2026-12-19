@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import "Drag.h"
 #import "Discovery.h"
+#import "MacIdentity.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <arpa/inet.h>
 #import <unistd.h>
@@ -82,6 +83,8 @@ static NSString *adb(NSArray *args){
  self.touchButton=[NSButton buttonWithTitle:@"Allow Accessibility" target:self action:@selector(touchAccess:)];
  self.videoButton.frame=NSMakeRect(20,236,215,38);self.touchButton.frame=NSMakeRect(235,236,202,38);
  [self.win.contentView addSubview:self.videoButton];[self.win.contentView addSubview:self.touchButton];
+ NSButton *identity=[NSButton buttonWithTitle:@"Show Mac identity" target:self action:@selector(showIdentity:)];
+ identity.frame=NSMakeRect(19,18,175,35);[self.win.contentView addSubview:identity];
  self.discovery=[TVDiscovery new];
  self.discovery.button=[NSButton buttonWithTitle:@"Find tablets" target:self.discovery action:@selector(toggle:)];
  self.discovery.button.frame=NSMakeRect(19,189,136,35);
@@ -132,6 +135,19 @@ static NSString *adb(NSArray *args){
   }
  }
  [self refreshPermissions];
+}
+-(void)showIdentity:(NSButton *)sender{
+ sender.enabled=NO;
+ dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+  NSString *fingerprint=TVMacFingerprint();
+  dispatch_async(dispatch_get_main_queue(),^{
+   sender.enabled=YES;
+   NSAlert *alert=[NSAlert new];
+   alert.messageText=fingerprint?@"Mac identity • Unpaired":@"Mac identity unavailable";
+   alert.informativeText=fingerprint?[fingerprint stringByAppendingString:@"\n\nThis identifies your Mac. No tablet has been authorised."]:@"Check Keychain access and try again.";
+   [alert beginSheetModalForWindow:self.win completionHandler:nil];
+  });
+ });
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app{return YES;}
 -(void)applicationWillTerminate:(NSNotification*)n{[self.discovery stop:@""];[self stop];}
@@ -392,6 +408,10 @@ static BOOL push(int fd,NSData *data){
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{
+ if(argc==2&&strcmp(argv[1],"--check-identity")==0){
+  NSString *fp=TVMacFingerprint();if(!fp)return 1;
+  puts(fp.UTF8String);return 0;
+ }
  signal(SIGPIPE,SIG_IGN);NSApplication *a=NSApplication.sharedApplication;
  if(argc>1&&strcmp(argv[1],"--test")==0){id v=virtualScreen(1340,800);printf("virtual display %u\n",[v displayID]);return v?0:1;}
  [a setActivationPolicy:NSApplicationActivationPolicyRegular];Controller *c=[Controller new];a.delegate=c;[a run];}return 0;}
