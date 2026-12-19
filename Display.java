@@ -48,6 +48,7 @@ public class Display extends Activity {
   gestureSocket=null;
  }
  boolean touch(View v,MotionEvent e){
+  if(wireless)return true;
   int a=e.getActionMasked();
   if(e.getPointerCount()!=1||a==MotionEvent.ACTION_CANCEL||label.getVisibility()==View.VISIBLE){
    cancelGesture();return true;
@@ -150,7 +151,7 @@ public class Display extends Activity {
  screen.getHolder().addCallback(new SurfaceHolder.Callback(){
  public void surfaceCreated(SurfaceHolder h){}
  public void surfaceChanged(SurfaceHolder h,int f,int w,int height){start();}
- public void surfaceDestroyed(SurfaceHolder h){stop();}
+ public void surfaceDestroyed(SurfaceHolder h){if(wireless)discovery.stop();stop();}
  });}
  void read(android.content.Intent i){String s=i.getStringExtra("session");int p=i.getIntExtra("port",0);
  int width=i.getIntExtra("width",1340),height=i.getIntExtra("height",800);
@@ -164,7 +165,7 @@ public class Display extends Activity {
   super.onNewIntent(i);
   // Launching from the app icon carries no USB session. Keep the current one.
   if(!i.hasExtra("session")){start();return;}
-  stop();
+  discovery.stop();stop();
   setIntent(i);read(i);refreshSetup();updatePortraitSensor();start();
  }
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(!f)cancelGesture();if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
@@ -187,6 +188,46 @@ public class Display extends Activity {
  try(Socket socket=new Socket()){
  synchronized(this){if(g!=generation)return;active=socket;}socket.connect(new InetSocketAddress("127.0.0.1",p),1500);socket.setTcpNoDelay(true);socket.setSoTimeout(4500);
  socket.getOutputStream().write(k.getBytes("US-ASCII"));DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream(),65536));
+ boolean[] received={false};
+ try{decode(socket,in,g,w,h,false,received);}
+ finally{if(received[0])retryMs=250;}
+ }catch(Exception e){
+  if(g==generation&&retryMs<2000)android.util.Log.w("TabView",e.toString());
+ }finally{
+  synchronized(this){if(g==generation)active=null;}
+ }
+  if(g!=generation)return;
+ runOnUiThread(()->{if(g==generation&&active==null){cancelGesture();keyboard.setClosed(false);label.setText("TabView   /   USB\n\nReconnecting… Check the cable and the Mac app.");label.setVisibility(0);}});
+ SystemClock.sleep(retryMs);retryMs=Math.min(2000,retryMs*2);
+ }}
+ volatile boolean wireless;
+ void endWifi(){
+  if(!wireless)return;
+  wireless=false;generation++;active=null;
+  label.setVisibility(View.VISIBLE);label.setText("Wi-Fi stopped");
+  setup.setVisibility(View.VISIBLE);
+ }
+ void wifiVideo(Socket peer,java.util.function.BooleanSupplier onReady)throws Exception{
+  DataInputStream in=new DataInputStream(new BufferedInputStream(peer.getInputStream(),65536));
+  DataOutputStream out=new DataOutputStream(peer.getOutputStream());
+  for(int i=0;i<10;i++){
+   if(in.readUnsignedByte()!=0x54)throw new IOException("Invalid clock probe");
+   out.writeLong(System.nanoTime()/1000);out.flush();
+  }
+  int g=generation;
+  java.util.concurrent.CountDownLatch ready=new java.util.concurrent.CountDownLatch(1);
+  runOnUiThread(()->{
+   try{
+    if(!resumed||key!=null||g!=generation||peer.isClosed()||!onReady.getAsBoolean())return;
+    wireless=true;active=peer;
+    label.setVisibility(View.VISIBLE);label.setText("Starting Wi-Fi video…");
+
+   }finally{ready.countDown();}
+  });
+  if(!ready.await(3,java.util.concurrent.TimeUnit.SECONDS)||active!=peer)return;
+  decode(peer,in,g,1340,800,true,null);
+ }
+ void decode(Socket socket,DataInputStream in,int g,int w,int h,boolean wifi,boolean[] received)throws Exception{
  int first=in.readInt();if(g!=generation)return;
  if(first!=-60)throw new IOException("Unsupported stream format");
  Surface surface=screen.getHolder().getSurface();if(!surface.isValid())throw new IOException();
@@ -228,6 +269,8 @@ public class Display extends Activity {
    // Correct drift gradually to avoid jitter from individual decode times.
    if(due==0||due<target-13000000L||due>target+15000000L)due=target;
    else due+=(target-due)/32;
+   if(wifi&&android.util.Log.isLoggable("TVTiming",android.util.Log.DEBUG))
+    android.util.Log.d("TVTiming",info.presentationTimeUs+" "+due);
    codec.releaseOutputBuffer(out,due);
    due+=16666667L;
   }else codec.releaseOutputBuffer(out,draining.get()&&g==generation);
@@ -237,11 +280,12 @@ public class Display extends Activity {
  output.start();
  byte[] bytes=new byte[3000000];
  while(g==generation&&draining.get()){int len=in.readInt();
- if(len==-61||len==-62){
+ if(!wifi&&(len==-61||len==-62)){
   boolean closed=len==-61;
   runOnUiThread(()->{if(g==generation&&active==socket)keyboard.setClosed(closed);});
   continue;
  }
+ long capture=wifi?in.readLong():0;
  if(len<=0||len>bytes.length)break;in.readFully(bytes,0,len);
  int slot=-1;
  long deadline=SystemClock.elapsedRealtime()+2000;
@@ -253,17 +297,11 @@ public class Display extends Activity {
  ByteBuffer input=codec.getInputBuffer(slot);if(input==null)throw new IOException("Decoder input buffer unavailable");
  if(input.capacity()<len)throw new IOException("Frame exceeds decoder capacity");
  input.clear();input.put(bytes,0,len);
- codec.queueInputBuffer(slot,0,len,System.nanoTime()/1000,0);
- retryMs=250;
+ codec.queueInputBuffer(slot,0,len,wifi?capture:System.nanoTime()/1000,0);
+ if(received!=null)received[0]=true;
  }
  }finally{draining.set(false);if(output!=null)output.join();if(started)try{codec.stop();}catch(IllegalStateException ignored){}}
  }finally{codec.release();}
- }catch(Exception e){
-  if(g==generation&&retryMs<2000)android.util.Log.w("TabView",e.toString());
- }finally{
-  synchronized(this){if(g==generation)active=null;}
+
  }
-  if(g!=generation)return;
- runOnUiThread(()->{if(g==generation&&active==null){cancelGesture();keyboard.setClosed(false);label.setText("TabView   /   USB\n\nReconnecting… Check the cable and the Mac app.");label.setVisibility(0);}});
- SystemClock.sleep(retryMs);retryMs=Math.min(2000,retryMs*2);
- }}}
+}

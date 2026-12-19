@@ -24,7 +24,7 @@ final class Pairing {
   this.view=view;
   pins=view.getContext().getSharedPreferences("peers",0);
  }
- interface Events { void listening(int port); void connected(); void finished(String result); }
+ interface Events { void listening(int port); void connected(); void stream(SSLSocket peer) throws Exception; void finished(String result); }
  void start(Events events){
   new Thread(()->{
    String result="Verification failed. Tap to retry";
@@ -42,15 +42,20 @@ final class Pairing {
       active=peer;
       if(closed)return;
       peer.setSoTimeout(12000);
-      peer.startHandshake();
+      peer.setTcpNoDelay(true);peer.startHandshake();
       peer.setSoTimeout(60000);
       view.post(()->{if(!closed)events.connected();});
       result=verify(peer,identity.getCertificate().getPublicKey().getEncoded());
+      if(result==null&&!closed){
+       peer.setSoTimeout(12000);
+       events.stream(peer);
+       result="Wi-Fi stopped. Tap to reconnect";
+      }
      }
     }
    }catch(SocketTimeoutException e){result="Timed out. Tap to retry";}
    catch(EOFException e){result="Peer disconnected. Tap to retry";}
-   catch(IOException|GeneralSecurityException|RuntimeException e){
+   catch(Exception e){
     android.util.Log.w("TabViewPair",e.getClass().getSimpleName());
    }
    String status=result;
@@ -94,9 +99,11 @@ final class Pairing {
    catch(InterruptedException e){Thread.currentThread().interrupt();return "Cancelled";}
   }
   socket.setSoTimeout(65000);
-  if(in.readUnsignedByte()!=2||closed)return "Cancelled";
+  int action=in.readUnsignedByte();
+  if((action!=2&&action!=5)||closed)return "Cancelled";
   if(saved==null&&!pins.edit().putString("mac",pin).commit())throw new IOException();
   out.writeByte(3);out.flush();
+  if(action==5)return null;
   return confirm?"Mac paired. Tap to verify again":"Mac verified. Tap to verify again";
  }
  void close(){

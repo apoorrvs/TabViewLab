@@ -41,6 +41,9 @@ static NSString *adb(NSArray *args){
 @interface Controller:NSObject<NSApplicationDelegate,SCStreamOutput,SCStreamDelegate>
 @property NSWindow *win;
 @property TVDiscovery *discovery;
+@property TVWiFi *wifi;
+@property NSButton *forgetButton;
+@property int64_t captured;
 @property NSTextField *label;
 @property NSButton *button,*videoButton,*touchButton;
 @property NSSegmentedControl *orientation;
@@ -66,10 +69,10 @@ static NSString *adb(NSArray *args){
  self.sock=-1;
  self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,402) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
  self.win.title=@"TabView"; self.win.releasedWhenClosed=NO;
- NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB"];
+ NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB + Wi-Fi"];
  title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,344,410,34);
  [self.win.contentView addSubview:title];
- self.label=[NSTextField wrappingLabelWithString:@"Connect the tablet by USB. Click Start to extend your desktop. Stop the stream before changing orientation."];
+ self.label=[NSTextField wrappingLabelWithString:@"Click Start for USB. For landscape video over Wi-Fi, show the tablet on your network, click Find tablets, then Wi-Fi."];
  self.label.frame=NSMakeRect(24,104,410,74);self.label.font=[NSFont systemFontOfSize:14];[self.win.contentView addSubview:self.label];
  self.orientation=[NSSegmentedControl segmentedControlWithLabels:@[@"Landscape",@"Portrait"] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:NULL];
  self.orientation.selectedSegment=0;self.orientation.frame=NSMakeRect(24,62,230,30);
@@ -88,12 +91,22 @@ static NSString *adb(NSArray *args){
  self.discovery=[TVDiscovery new];
  self.discovery.button=[NSButton buttonWithTitle:@"Find tablets" target:self.discovery action:@selector(toggle:)];
  self.discovery.window=self.win;
+ self.discovery.wifiButton=[NSButton buttonWithTitle:@"Wi-Fi" target:self.discovery action:@selector(pair:)];
+ self.discovery.wifiButton.frame=NSMakeRect(195,18,94,35);
+ self.discovery.wifiButton.enabled=NO;
+ [self.win.contentView addSubview:self.discovery.wifiButton];
+ __weak Controller *owner=self;
+ self.discovery.video=^(TVWiFi *link){
+  Controller *c=owner;
+  if(!c||c.screen){[link close];return;}
+  c.wifi=link;[c start:c.discovery.wifiButton];
+ };
  self.discovery.pairButton=[NSButton buttonWithTitle:@"Pair" target:self.discovery action:@selector(pair:)];
  self.discovery.pairButton.enabled=NO;
  self.discovery.pairButton.frame=NSMakeRect(352,189,92,35);
  [self.win.contentView addSubview:self.discovery.pairButton];
  NSButton *forget=[NSButton buttonWithTitle:@"Forget tablet" target:self.discovery action:@selector(forget:)];
- forget.frame=NSMakeRect(252,62,185,30);[self.win.contentView addSubview:forget];
+ self.forgetButton=forget;forget.frame=NSMakeRect(252,62,185,30);[self.win.contentView addSubview:forget];
  self.discovery.button.frame=NSMakeRect(19,189,136,35);
  self.discovery.status=[NSTextField labelWithString:@"Discovery off"];
  self.discovery.status.font=[NSFont systemFontOfSize:12];
@@ -170,6 +183,9 @@ static BOOL lidIsClosed(void){
  if(self.activity){[NSProcessInfo.processInfo endActivity:self.activity];self.activity=nil;}
  [self.drag cancel];self.touchClient=nil;
  self.key=nil;self.launched=NO;
+ if(self.wifi)self.discovery.status.stringValue=@"Discovery off";
+ [self.wifi close];self.wifi=nil;
+ self.discovery.button.enabled=YES;self.forgetButton.enabled=YES;
  [self.stream stopCaptureWithCompletionHandler:^(NSError *e){}]; self.stream=nil;
  if(self.sock>=0){shutdown(self.sock,SHUT_RDWR);close(self.sock);self.sock=-1;}
  if(self.port)adb(@[@"-s",self.serial,@"reverse",@"--remove",self.port]);
@@ -178,7 +194,9 @@ static BOOL lidIsClosed(void){
 -(void)fail:(NSString*)s{[self stop]; self.label.stringValue=s;}
 -(void)start:(id)sender{
  if(self.screen){[self fail:@"Disconnected. Click Start to reconnect."];return;}
- if(!CGPreflightScreenCaptureAccess()){[self video:nil];return;}
+ if(!CGPreflightScreenCaptureAccess()){[self stop];[self video:nil];return;}
+ if(!self.wifi){
+ [self.discovery stop:@"Discovery off"];
  NSString *devices=adb(@[@"devices"]);
  if([devices containsString:@"unauthorized"]){[self fail:@"Approve USB debugging on the tablet for this Mac, then click Start again."];return;}
  self.serial=adb(@[@"-d",@"get-serialno"]);
@@ -186,6 +204,9 @@ static BOOL lidIsClosed(void){
  NSString *model=adb(@[@"-d",@"shell",@"getprop",@"ro.product.model"]);
  if(!([model isEqual:@"SM-X115"]||[model isEqual:@"SM-X110"])){[self fail:@"This version supports Galaxy Tab A9 models SM-X110 and SM-X115."];return;}
  if(![adb(@[@"-d",@"shell",@"pm",@"path",@"local.tabview.a9"]) hasPrefix:@"package:"]){[self fail:@"Install TabView.apk on your tablet. Open it, then click Start again."];return;}
+ }
+ self.discovery.button.enabled=NO;self.forgetButton.enabled=NO;
+ if(self.wifi)self.orientation.selectedSegment=0;
  const NSUInteger frameWidth=self.orientation.selectedSegment==1?640:1340;
  const NSUInteger frameHeight=self.orientation.selectedSegment==1?1072:800;
  self.orientation.enabled=NO;
@@ -240,7 +261,7 @@ static BOOL lidIsClosed(void){
  CVImageBufferRef buf=CMSampleBufferGetImageBuffer(b);if(!buf||s!=self.stream)return;
  [self.frameReady lock];
  if(s==self.stream){
- self.frame=(__bridge id)buf;
+ self.captured=TVClockUS();self.frame=(__bridge id)buf;
  [self.frameReady signal];
  }
  [self.frameReady unlock];
@@ -312,10 +333,14 @@ static BOOL push(int fd,NSData *data){
  });
  close(fd);
 }
--(void)client:(int)fd session:(NSString*)k width:(NSUInteger)frameWidth height:(NSUInteger)frameHeight{
+-(void)client:(int)fd session:(NSString*)k width:(NSUInteger)frameWidth height:(NSUInteger)frameHeight wifi:(TVWiFi *)wifi{
+ if(!wifi){
  struct timeval timeout={3,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
  char buf[36];if(recv(fd,buf,36,MSG_WAITALL)!=36||memcmp(buf,k.UTF8String,36)!=0)return;
- int neg=htonl((uint32_t)-60); if(!push(fd,[NSData dataWithBytes:&neg length:4]))return;
+ }
+ int neg=htonl((uint32_t)-60);
+ NSData *hello=[NSData dataWithBytes:&neg length:4];
+ if(!(wifi?[wifi write:hello]:push(fd,hello)))return;
  VTCompressionSessionRef enc=NULL;
  NSDictionary *spec=@{(__bridge NSString*)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES,(__bridge NSString*)kVTVideoEncoderSpecification_EnableLowLatencyRateControl:@YES};
  OSStatus r=VTCompressionSessionCreate(NULL,(int32_t)frameWidth,(int32_t)frameHeight,kCMVideoCodecType_H264,(__bridge CFDictionaryRef)spec,NULL,NULL,NULL,NULL,&enc);
@@ -328,7 +353,7 @@ static BOOL push(int fd,NSData *data){
  VTSessionSetProperty(enc,kVTCompressionPropertyKey_ProfileLevel,kVTProfileLevel_H264_High_AutoLevel);
  VTCompressionSessionPrepareToEncodeFrames(enc);
  NSObject *client=[NSObject new];
- int input=dup(fd);
+ int input=wifi?-1:dup(fd);
  if(input>=0&&self.key==k){
   dispatch_sync(dispatch_get_main_queue(),^{
    if(self.key==k){[self.drag cancel];self.touchClient=client;}
@@ -345,7 +370,7 @@ static BOOL push(int fd,NSData *data){
  // Wake immediately on damage and keep that wait short on a still desktop.
  [self.frameReady lock];
  if(self.frame==last)[self.frameReady waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(frameWidth==1340&&frameHeight==800?0.024:1.0/60)]];
- id pix=self.frame;
+ id pix=self.frame;int64_t captured=self.captured;
  [self.frameReady unlock];
  if(self.key!=k)break;
  if(!pix||CVPixelBufferGetWidth((__bridge CVPixelBufferRef)pix)!=frameWidth||CVPixelBufferGetHeight((__bridge CVPixelBufferRef)pix)!=frameHeight){last=pix;continue;}
@@ -369,20 +394,37 @@ static BOOL push(int fd,NSData *data){
  [packet increaseLengthBy:n]; CMBlockBufferCopyDataBytes(block,off,n,(char*)packet.mutableBytes+offset);off+=n;}
  // Write state changes between complete packets on the encoder output queue.
  int lid=self.lidClosed?1:0;
- if(lid!=sentLid){
+ if(!wifi&&lid!=sentLid){
   uint32_t control=htonl((uint32_t)(lid?-61:-62));
   if(!push(fd,[NSData dataWithBytes:&control length:4])){atomic_store(&failed,true);return;}
   sentLid=lid;
  }
  uint32_t size=htonl(packet.length);
- if(!push(fd,[NSData dataWithBytes:&size length:4])||!push(fd,packet)){atomic_store(&failed,true);return;}
- if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over USB  •  %lu × %lu  •  up to 60 FPS\n%@",(unsigned long)frameWidth,(unsigned long)frameHeight,AXIsProcessTrusted()?@"Tap to click. Swipe vertically to scroll.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
+ if(wifi){
+  uint64_t stamp=CFSwapInt64HostToBig((uint64_t)(captured+wifi.offset));
+  NSMutableData *frame=[NSMutableData dataWithCapacity:packet.length+12];
+  [frame appendBytes:&size length:4];[frame appendBytes:&stamp length:8];[frame appendData:packet];
+  if(![wifi write:frame]){atomic_store(&failed,true);return;}
+ }else if(!push(fd,[NSData dataWithBytes:&size length:4])||!push(fd,packet)){atomic_store(&failed,true);return;}
+ if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over %@  •  %lu × %lu  •  up to 60 FPS\n%@",wifi?@"Wi-Fi":@"USB",(unsigned long)frameWidth,(unsigned long)frameHeight,wifi?@"Video only. Click Stop to disconnect.":AXIsProcessTrusted()?@"Tap to click. Swipe vertically to scroll.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
  if(e)break;
  }}
- shutdown(fd,SHUT_RDWR);
+ if(!wifi)shutdown(fd,SHUT_RDWR);
  VTCompressionSessionInvalidate(enc);CFRelease(enc);
 }
 -(void)serveWidth:(NSUInteger)frameWidth height:(NSUInteger)frameHeight{
+ if(self.wifi){
+  TVWiFi *link=self.wifi;NSString *k=self.key;
+  self.activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled|NSActivityIdleSystemSleepDisabled reason:@"TabView Wi-Fi display"];
+  nw_connection_receive(link.conn,1,1,^(dispatch_data_t data,nw_content_context_t ctx,bool done,nw_error_t error){
+   if(self.key==k)[self fail:@"Wi-Fi closed. Show the tablet again and click Find tablets."];
+  });
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+   [self client:-1 session:k width:frameWidth height:frameHeight wifi:link];
+   dispatch_async(dispatch_get_main_queue(),^{if(self.key==k)[self fail:@"Wi-Fi stream stopped. Find the tablet again."];});
+  });
+  return;
+ }
  int fd=socket(AF_INET,SOCK_STREAM,0);self.sock=fd;
  struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
  socklen_t len=sizeof(a);
@@ -397,7 +439,7 @@ static BOOL push(int fd,NSData *data){
  }];
  self.port=[@"tcp:" stringByAppendingString:port];
  dispatch_queue_t q=dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0);
- dispatch_async(q,^{while(k==self.key){int c=accept(fd,NULL,NULL);if(c<0)break;dispatch_async(q,^{[self client:c session:k width:frameWidth height:frameHeight];close(c);dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=NO;self.label.stringValue=@"Waiting for the tablet. Check the USB cable and open TabView.";}});});}});
+ dispatch_async(q,^{while(k==self.key){int c=accept(fd,NULL,NULL);if(c<0)break;dispatch_async(q,^{[self client:c session:k width:frameWidth height:frameHeight wifi:nil];close(c);dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=NO;self.label.stringValue=@"Waiting for the tablet. Check the USB cable and open TabView.";}});});}});
  self.label.stringValue=@"Opening TabView on your tablet…";
  NSString *serial=self.serial,*link=self.port,*destination=[NSString stringWithFormat:@"tcp:%u",ntohs(a.sin_port)];
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{

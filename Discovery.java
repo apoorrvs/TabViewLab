@@ -13,9 +13,11 @@ final class Discovery {
  private final NsdManager nsd;
  private final Button button;
  private final Runnable expiry=this::stop;
- private Registration current;
+ private volatile Registration current;
+ private final Display display;
 
- Discovery(Context context,LinearLayout box){
+ Discovery(Display context,LinearLayout box){
+  display=context;
   nsd=context.getSystemService(NsdManager.class);
   button=new Button(context);
   button.setAllCaps(false);
@@ -81,6 +83,16 @@ final class Discovery {
   button.postDelayed(expiry,60000);
   reg.pair.start(new Pairing.Events(){
    public void finished(String result){if(current==reg){stop();button.setText(result);}}
+   public void stream(javax.net.ssl.SSLSocket peer)throws Exception{
+    if(current!=reg)return;
+    display.wifiVideo(peer,()->{
+     if(current!=reg)return false;
+     button.removeCallbacks(expiry);
+     try{nsd.unregisterService(reg);}catch(RuntimeException ignored){}
+     display.setup.setVisibility(android.view.View.GONE);
+     return true;
+    });
+   }
    public void connected(){
     if(current!=reg)return;
     button.removeCallbacks(expiry);
@@ -110,6 +122,7 @@ final class Discovery {
   current=null;
   button.removeCallbacks(expiry);
   old.pair.close();
+  display.endWifi();
   try{if(nsd!=null)nsd.unregisterService(old);}
   catch(IllegalArgumentException|IllegalStateException|SecurityException ignored){}
   button.setText("Show on local network for 60 seconds");

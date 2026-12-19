@@ -5,7 +5,8 @@
 @property(nonatomic,strong) nw_browser_t browser;
 @property(nonatomic,strong) nw_endpoint_t endpoint;
 @property(nonatomic,strong) TVPair *attempt;
-@property(nonatomic,strong) NSButton *pairButton;
+@property(nonatomic,strong) NSButton *pairButton,*wifiButton;
+@property(nonatomic,copy) void (^video)(TVWiFi *);
 @property(nonatomic,weak) NSWindow *window;
 @property(nonatomic,strong) NSButton *button;
 @property(nonatomic,strong) NSTextField *status;
@@ -25,18 +26,20 @@
 }
 -(void)pair:(id)sender{
  if(!self.endpoint)return;
+ if(sender==self.wifiButton&&!CGPreflightScreenCaptureAccess()){self.status.stringValue=@"Allow Screen Recording";return;}
  nw_endpoint_t target=self.endpoint;
  [self stop:@"Verifying…"];
  self.button.title=@"Cancel";
  self.attempt=[TVPair new];self.attempt.window=self.window;self.attempt.status=self.status;
  __weak TVDiscovery *owner=self;
+ if(sender==self.wifiButton)self.attempt.video=self.video;
  self.attempt.finish=^(NSString *result){
   owner.attempt=nil;owner.status.stringValue=result;owner.button.title=@"Find tablets";
  };
  [self.attempt start:target];
 }
 -(void)stop:(NSString *)message {
- [self.attempt end:message];self.endpoint=nil;self.pairButton.enabled=NO;
+ [self.attempt end:message];self.endpoint=nil;self.pairButton.enabled=NO;self.wifiButton.enabled=NO;
  [self.timer invalidate]; self.timer=nil;
  nw_browser_t old=self.browser;
  self.browser=nil;
@@ -77,7 +80,7 @@
   if(added)names[added]=nw_browse_result_copy_endpoint(after);
   if(!complete)return;
   d.endpoint=names.count==1?names.allValues.firstObject:nil;
-  d.pairButton.enabled=d.endpoint!=nil;
+  d.pairButton.enabled=d.endpoint!=nil;d.wifiButton.enabled=d.endpoint!=nil;
   if(!names.count)d.status.stringValue=@"Searching local network…";
   else if(names.count==1)d.status.stringValue=[names.allKeys.firstObject stringByAppendingString:@" found"];
   else d.status.stringValue=[NSString stringWithFormat:@"%lu tablets found",(unsigned long)names.count];

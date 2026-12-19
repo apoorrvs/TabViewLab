@@ -1,8 +1,11 @@
 #import "MacIdentity.h"
+#import "WiFi.h"
 #import <Network/Network.h>
 
 @interface TVPair : NSObject
 @property(nonatomic,strong) nw_connection_t conn;
+@property(nonatomic,copy) void (^video)(TVWiFi *);
+@property(nonatomic) int64_t bestRTT,offset;
 @property(nonatomic,weak) NSWindow *window;
 @property(nonatomic,strong) NSAlert *alert;
 @property(nonatomic,copy) void (^finish)(NSString *);
@@ -34,11 +37,35 @@
   block();
  });
 }
+-(void)probe:(int)left{
+ if(left==0){
+  TVWiFi *link=[TVWiFi new];link.conn=self.conn;link.offset=self.offset;
+  self.conn=nil;
+  NSLog(@"TabView Wi-Fi minimum clock round trip %lld us",self.bestRTT);
+  self.finish(@"Wi-Fi authenticated");
+  self.video(link);
+  return;
+ }
+ int64_t t=TVClockUS();
+ [self send:[NSData dataWithBytes:"T" length:1] then:^{
+  [self read:8 then:^(NSData *data){
+   int64_t end=TVClockUS();
+   uint64_t stamp;[data getBytes:&stamp length:8];
+   int64_t remote=(int64_t)CFSwapInt64BigToHost(stamp);
+   if(remote<0||remote>INT64_MAX/2){[self end:@"Bad clock sample"];return;}
+   if(!self.bestRTT||end-t<self.bestRTT){
+    self.bestRTT=end-t;self.offset=remote-(end+t)/2;
+   }
+   [self probe:left-1];
+  }];
+ }];
+}
 -(void)confirm{
- [self send:[NSData dataWithBytes:"\2" length:1] then:^{
+ [self send:[NSData dataWithBytes:(self.video?"\5":"\2") length:1] then:^{
   [self read:1 then:^(NSData *ack){
    if(*(const uint8_t *)ack.bytes!=3){[self end:@"Verification failed"];return;}
    [NSUserDefaults.standardUserDefaults setObject:self.tablet forKey:@"tabletPin"];
+   if(self.video){[self probe:10];return;}
    [self end:self.pin?@"Tablet verified":@"Tablet paired"];
   }];
  }];
@@ -115,7 +142,7 @@
    // First contact is provisional until the user compares both displays.
    pair.tablet=spki;complete(true);
   },dispatch_get_main_queue());
- },NW_PARAMETERS_DEFAULT_CONFIGURATION);
+ },^(nw_protocol_options_t tcp){nw_tcp_options_set_no_delay(tcp,true);});
  self.conn=nw_connection_create(endpoint,params);
  nw_connection_set_queue(self.conn,dispatch_get_main_queue());
  nw_connection_set_state_changed_handler(self.conn,^(nw_connection_state_t state,nw_error_t error){
