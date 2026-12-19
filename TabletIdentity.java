@@ -32,10 +32,7 @@ final class TabletIdentity {
   signer.initSign(pair.getPrivateKey());
   signer.update(nonce);
   byte[] signature=signer.sign();
-  Signature verifier=Signature.getInstance("SHA256withECDSA");
-  verifier.initVerify(pub);
-  verifier.update(nonce);
-  if(!verifier.verify(signature))throw new SignatureException("Tablet key check failed");
+  if(!PeerProof.verify(pub.getEncoded(),nonce,signature))throw new SignatureException("Tablet key check failed");
   byte[] hash=MessageDigest.getInstance("SHA-256").digest(pub.getEncoded());
   StringBuilder label=new StringBuilder();
   for(int i=0;i<16;i++){

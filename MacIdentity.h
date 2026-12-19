@@ -1,6 +1,25 @@
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
 
+static const uint8_t TVP256Header[]={0x30,0x59,0x30,0x13,0x06,0x07,0x2a,0x86,0x48,0xce,0x3d,0x02,0x01,
+   0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07,0x03,0x42,0x00};
+
+// A valid proof does not establish trust in the supplied key.
+static BOOL TVVerifyPeer(NSData *trustedSPKI, NSData *message, NSData *proof){
+ if(trustedSPKI.length!=sizeof TVP256Header+65||!message||!proof.length||proof.length>72)return NO;
+ if(memcmp(trustedSPKI.bytes,TVP256Header,sizeof TVP256Header))return NO;
+ NSData *point=[trustedSPKI subdataWithRange:NSMakeRange(sizeof TVP256Header,65)];
+ if(((const uint8_t *)point.bytes)[0]!=4)return NO;
+ NSDictionary *attrs=@{(id)kSecAttrKeyType:(id)kSecAttrKeyTypeECSECPrimeRandom,
+  (id)kSecAttrKeyClass:(id)kSecAttrKeyClassPublic,(id)kSecAttrKeySizeInBits:@256};
+ SecKeyRef pub=SecKeyCreateWithData((__bridge CFDataRef)point,(__bridge CFDictionaryRef)attrs,NULL);
+ if(!pub)return NO;
+ BOOL ok=SecKeyVerifySignature(pub,kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
+  (__bridge CFDataRef)message,(__bridge CFDataRef)proof,NULL);
+ CFRelease(pub);
+ return ok;
+}
+
 // Only a missing item permits creation. A locked or denied key must not rotate.
 static SecKeyRef TVSigningKey(void) CF_RETURNS_RETAINED;
 static SecKeyRef TVSigningKey(void){
@@ -32,17 +51,16 @@ static NSString *TVMacFingerprint(void){
  SecKeyAlgorithm alg=kSecKeyAlgorithmECDSASignatureMessageX962SHA256;
  CFDataRef sig=nonce?SecKeyCreateSignature(key,alg,(__bridge CFDataRef)nonce,NULL):NULL;
  CFRelease(key);
- BOOL ok=pub&&sig&&SecKeyVerifySignature(pub,alg,(__bridge CFDataRef)nonce,sig,NULL);
- if(sig)CFRelease(sig);
- NSData *point=ok?CFBridgingRelease(SecKeyCopyExternalRepresentation(pub,NULL)):nil;
+ NSData *proof=CFBridgingRelease(sig);
+
+ NSData *point=pub&&proof?CFBridgingRelease(SecKeyCopyExternalRepresentation(pub,NULL)):nil;
  if(pub)CFRelease(pub);
  if(point.length!=65)return nil;
  // P-256 SubjectPublicKeyInfo header followed by the uncompressed public point.
  // Matches the encoding used by Android PublicKey.getEncoded().
- const uint8_t prefix[]={0x30,0x59,0x30,0x13,0x06,0x07,0x2a,0x86,0x48,0xce,0x3d,0x02,0x01,
-   0x06,0x08,0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07,0x03,0x42,0x00};
- NSMutableData *spki=[NSMutableData dataWithBytes:prefix length:sizeof prefix];
+ NSMutableData *spki=[NSMutableData dataWithBytes:TVP256Header length:sizeof TVP256Header];
  [spki appendData:point];
+ if(!TVVerifyPeer(spki,nonce,proof))return nil;
  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
  CC_SHA256(spki.bytes,(CC_LONG)spki.length,digest);
  NSMutableString *label=[NSMutableString string];

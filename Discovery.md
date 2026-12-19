@@ -27,3 +27,5 @@ This tests local key possession only. The Mac has no trusted key yet. Future pai
 Click **Show Mac identity** to create or reuse a P-256 signing key in the login Keychain. The preview and main app use different key tags. The Mac verifies a local signature and displays the first 128 bits of the SHA-256 digest of its public key in SubjectPublicKeyInfo format. The two devices each have their own fingerprint.
 
 Run the preview executable with `--check-identity` twice to check persistence. This creates the key if necessary. Access after rebuilding an ad hoc signed app may require Keychain approval. No pairing or network signing is enabled.
+
+Run `bash tests/interop.sh` on macOS to test both signature directions offline with temporary keys. The Java side uses the desktop JVM. This does not pair devices or establish trust.
