@@ -1,0 +1,13 @@
+TabView 2.8  |  Galaxy Tab A9 and Mac
+
+1. Drag TabView to Applications. Eject the disk image and open TabView from Applications. This local build is ad hoc signed and has no Apple notarisation. If your Mac blocks it, verify its source before continuing.
+
+2. Click Allow Screen Recording. Enable TabView in System Settings and reopen the app if requested. For taps, scrolling, window dragging and typing, click Allow Accessibility. This gives TabView broad control of your Mac. You can skip it for display-only use.
+
+3. Install TabView.apk on the tablet and open it. If the tablet asks, approve installation only from a source you trust. No Android Accessibility service is required. The tablet setup screen explains how to enable USB debugging.
+
+4. Connect the tablet with a USB data cable. Click Start on the Mac and approve USB debugging on the tablet for your own Mac. Click Start again if needed. No separate Android SDK or USB tool installation is needed.
+
+5. Click Stop before switching orientation or unplugging. Turn off USB debugging after use. To revoke Mac permissions, use System Settings > Privacy & Security.
+
+The Mac app targets macOS 14 or later. The tablet app targets the 8.7-inch Tab A9 (SM-X110 or SM-X115). Only the SM-X115 was tested with the earlier streaming build.

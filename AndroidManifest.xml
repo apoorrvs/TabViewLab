@@ -1,6 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tabview.trial" android:versionCode="9" android:versionName="2.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tabview.a9" android:versionCode="10" android:versionName="2.8">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
-<application android:allowBackup="false" android:label="TabView Lab" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:icon="@android:drawable/ic_menu_slideshow">
+<application android:allowBackup="false" android:label="TabView" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:icon="@android:drawable/ic_menu_slideshow">
 <activity android:name=".Display" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
+<intent-filter>
+  <action android:name="android.intent.action.MAIN"/>
+  <category android:name="android.intent.category.LAUNCHER"/>
+ </intent-filter>
 </activity></application></manifest>

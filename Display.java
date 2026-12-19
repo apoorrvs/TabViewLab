@@ -1,4 +1,4 @@
-package local.tabview.trial;
+package local.tabview.a9;
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.os.*;
@@ -82,6 +82,41 @@ public class Display extends Activity {
   }
   return true;
  }
+ ScrollView setup;
+ TextView usb;
+ boolean debugging(){
+  try{return android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.ADB_ENABLED,0)==1;}
+  catch(SecurityException e){return false;}
+ }
+ void openSettings(String action){
+  try{startActivity(new android.content.Intent(action));}
+  catch(android.content.ActivityNotFoundException|SecurityException e){
+   try{startActivity(new android.content.Intent(android.provider.Settings.ACTION_SETTINGS));}
+   catch(RuntimeException unavailable){Toast.makeText(this,"Open Settings manually.",Toast.LENGTH_LONG).show();}
+  }
+ }
+ TextView line(LinearLayout box,String text,int size,int colour){
+  TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(colour);
+  v.setPadding(0,0,0,(int)(10*getResources().getDisplayMetrics().density));box.addView(v);return v;
+ }
+ void addSetup(FrameLayout layout){
+  setup=new ScrollView(this);setup.setBackgroundColor(0xff0c1524);
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  int pad=(int)(32*getResources().getDisplayMetrics().density);
+  box.setPadding(pad*2,pad,pad*2,pad);setup.addView(box);
+  line(box,"TabView   /   USB setup",26,Color.WHITE);
+  usb=line(box,"",18,0xff78e3cb);
+  line(box,"1. If Developer options is missing, open Settings > About tablet > Software information. Tap Build number seven times. Return to Settings > Developer options and turn on USB debugging.",16,0xffdae5f6);
+  Button b=new Button(this);b.setText("Open Developer options");b.setAllCaps(false);
+  b.setOnClickListener(v->openSettings(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));box.addView(b);
+  line(box,"2. Connect a USB data cable. Click Start in TabView on your Mac. Approve the USB debugging prompt only for a Mac you trust. Then click Start again if needed.",16,0xffdae5f6);
+  line(box,"Touch control needs Accessibility on the Mac only. Turn off USB debugging when you finish.",15,0xffa9bdd4);
+  layout.addView(setup,-1,-1);
+ }
+ void refreshSetup(){
+  setup.setVisibility(key==null?View.VISIBLE:View.GONE);
+  if(key==null)usb.setText(debugging()?"USB debugging is on. Connect your Mac.":"Check USB debugging in Developer options.");
+ }
  Keyboard keyboard;
  OrientationEventListener portraitSensor;
  void updatePortraitSensor(){
@@ -106,9 +141,9 @@ public class Display extends Activity {
  keyboard=new Keyboard(this,layout);
  label=new TextView(this);label.setGravity(Gravity.CENTER);label.setTextSize(20);label.setTextColor(Color.WHITE);
  label.setBackgroundColor(0xff0c1524);layout.addView(label,-1,-1);
- label.setText("Connect your Mac by USB and click Start in TabView Lab.");
+ label.setText("Connect your Mac by USB and click Start in TabView.");
  setContentView(layout); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
- read(getIntent());
+ addSetup(layout);read(getIntent());refreshSetup();
  screen.getHolder().addCallback(new SurfaceHolder.Callback(){
  public void surfaceCreated(SurfaceHolder h){}
  public void surfaceChanged(SurfaceHolder h,int f,int w,int height){start();}
@@ -127,10 +162,10 @@ public class Display extends Activity {
   // Launching from the app icon carries no USB session. Keep the current one.
   if(!i.hasExtra("session")){start();return;}
   stop();
-  setIntent(i);read(i);updatePortraitSensor();start();
+  setIntent(i);read(i);refreshSetup();updatePortraitSensor();start();
  }
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(!f)cancelGesture();if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
- public void onResume(){super.onResume();resumed=true;updatePortraitSensor();start();}
+ public void onResume(){super.onResume();refreshSetup();resumed=true;updatePortraitSensor();start();}
  public void onPause(){resumed=false;updatePortraitSensor();stop();super.onPause();}
  synchronized void stop(){keyboard.setClosed(false);cancelGesture();generation++;try{if(active!=null)active.close();}catch(Exception e){}active=null;worker=null;runningKey=null;}
  void start(){if(!resumed)return;
@@ -140,7 +175,7 @@ public class Display extends Activity {
  synchronized(this){
  if(worker!=null&&worker.isAlive()&&key.equals(runningKey)&&port==runningPort&&videoWidth==runningWidth&&videoHeight==runningHeight)return;
  stop();int g=generation,p=port,w=videoWidth,h=videoHeight;String k=key;
- label.setVisibility(View.VISIBLE);label.setText("Connecting to TabView Lab…");
+ label.setVisibility(View.VISIBLE);label.setText("Connecting to TabView…");
  runningKey=k;runningPort=p;runningWidth=w;runningHeight=h;
  worker=new Thread(()->stream(g,p,k,w,h),"tabview-stream");worker.start();}}
  void stream(int g,int p,String k,int w,int h){

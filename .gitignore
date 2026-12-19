@@ -8,3 +8,6 @@ pass
 .env*
 local.properties
 *.idsig
+
+local-build.sh
+setup-source.py

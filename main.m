@@ -27,10 +27,7 @@ static id virtualScreen(NSUInteger frameWidth,NSUInteger frameHeight){
  return [d applySettings:s]?d:nil;
 }
 static NSString *adb(NSArray *args){
- NSString *path=nil;
- for(NSString *candidate in @[[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Android/sdk/platform-tools/adb"],@"/opt/homebrew/bin/adb",@"/usr/local/bin/adb"]){
-  if([[NSFileManager defaultManager] isExecutableFileAtPath:candidate]){path=candidate;break;}
- }
+ NSString *path=[NSBundle.mainBundle pathForAuxiliaryExecutable:@"adb"];
  if(!path)return @"";
  NSTask *t=[NSTask new]; t.launchPath=path;t.arguments=args;
  NSPipe *p=[NSPipe pipe]; t.standardOutput=p;t.standardError=[NSFileHandle fileHandleWithNullDevice];
@@ -42,7 +39,7 @@ static NSString *adb(NSArray *args){
 @interface Controller:NSObject<NSApplicationDelegate,SCStreamOutput,SCStreamDelegate>
 @property NSWindow *win;
 @property NSTextField *label;
-@property NSButton *button;
+@property NSButton *button,*videoButton,*touchButton;
 @property NSSegmentedControl *orientation;
 @property id screen;
 @property SCStream *stream;
@@ -64,20 +61,66 @@ static NSString *adb(NSArray *args){
  self.drag=[TVDrag new];
  self.frameReady=[NSCondition new];
  self.sock=-1;
- self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,420,250) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
- self.win.title=@"TabView Lab"; self.win.releasedWhenClosed=NO;
+ self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,362) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+ self.win.title=@"TabView"; self.win.releasedWhenClosed=NO;
  NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB"];
- title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,190,375,34);
+ title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,304,410,34);
  [self.win.contentView addSubview:title];
  self.label=[NSTextField wrappingLabelWithString:@"Connect the tablet by USB. Click Start to extend your desktop. Stop the stream before changing orientation."];
- self.label.frame=NSMakeRect(24,105,375,75);self.label.font=[NSFont systemFontOfSize:14];[self.win.contentView addSubview:self.label];
+ self.label.frame=NSMakeRect(24,104,410,74);self.label.font=[NSFont systemFontOfSize:14];[self.win.contentView addSubview:self.label];
  self.orientation=[NSSegmentedControl segmentedControlWithLabels:@[@"Landscape",@"Portrait"] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:NULL];
  self.orientation.selectedSegment=0;self.orientation.frame=NSMakeRect(24,62,230,30);
  self.orientation.accessibilityLabel=@"Display orientation";
  [self.win.contentView addSubview:self.orientation];
  self.button=[NSButton buttonWithTitle:@"Start" target:self action:@selector(start:)];
- self.button.frame=NSMakeRect(258,18,140,35);self.button.keyEquivalent=@"\r";[self.win.contentView addSubview:self.button];
+ self.button.frame=NSMakeRect(296,18,140,35);self.button.keyEquivalent=@"\r";[self.win.contentView addSubview:self.button];
+ NSTextField *note=[NSTextField wrappingLabelWithString:@"Screen Recording sends the second display. Accessibility lets tablet gestures and typing control your Mac. It is optional."];
+ note.frame=NSMakeRect(24,244,412,55);note.font=[NSFont systemFontOfSize:13];[self.win.contentView addSubview:note];
+ self.videoButton=[NSButton buttonWithTitle:@"Allow Screen Recording" target:self action:@selector(video:)];
+ self.touchButton=[NSButton buttonWithTitle:@"Allow Accessibility" target:self action:@selector(touchAccess:)];
+ self.videoButton.frame=NSMakeRect(20,196,215,38);self.touchButton.frame=NSMakeRect(235,196,202,38);
+ [self.win.contentView addSubview:self.videoButton];[self.win.contentView addSubview:self.touchButton];
  [self.win center];[self.win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
+ [self refreshPermissions];
+ if(!CGPreflightScreenCaptureAccess()||!AXIsProcessTrusted()){
+  NSAlert *intro=[NSAlert new];intro.messageText=@"Set up TabView";
+  intro.informativeText=@"Allow Screen Recording to show the desktop. For touch and typing, also allow Accessibility. You can change either permission in this window. Reopen TabView if macOS asks.";
+  if(!CGPreflightScreenCaptureAccess())[intro addButtonWithTitle:@"Allow Screen Recording"];
+  if(!AXIsProcessTrusted())[intro addButtonWithTitle:@"Set up touch"];
+  [intro addButtonWithTitle:@"Later"];
+  [intro beginSheetModalForWindow:self.win completionHandler:^(NSModalResponse result){
+   NSInteger i=result-NSAlertFirstButtonReturn;
+   if(i<0||i>=intro.buttons.count)return;
+   NSString *choice=intro.buttons[i].title;
+   if([choice isEqual:@"Allow Screen Recording"])[self video:nil];
+   if([choice isEqual:@"Set up touch"])[self touchAccess:nil];
+  }];
+ }
+}
+-(void)applicationDidBecomeActive:(NSNotification*)n{if(self.videoButton)[self refreshPermissions];}
+-(void)refreshPermissions{
+ BOOL v=CGPreflightScreenCaptureAccess(),t=AXIsProcessTrusted();
+ self.videoButton.title=v?@"Screen Recording enabled":@"Allow Screen Recording";
+ self.touchButton.title=t?@"Accessibility enabled":@"Allow Accessibility";
+ self.videoButton.enabled=!v;self.touchButton.enabled=!t;
+}
+-(void)video:(id)sender{
+ self.label.stringValue=@"Enable TabView in Screen & System Audio Recording. Reopen TabView if requested. For touch, click Allow Accessibility.";
+ if(!CGPreflightScreenCaptureAccess()&&!CGRequestScreenCaptureAccess())
+  [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
+ [self refreshPermissions];
+}
+-(void)touchAccess:(id)sender{
+ self.label.stringValue=@"Allow TabView to control your Mac for touch and typing. Return here after approving the system prompt.";
+ if(!AXIsProcessTrusted()){
+  if([NSUserDefaults.standardUserDefaults boolForKey:@"requestedTouch"])
+   [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+  else{
+   AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
+   [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"requestedTouch"];
+  }
+ }
+ [self refreshPermissions];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app{return YES;}
 -(void)applicationWillTerminate:(NSNotification*)n{[self stop];}
@@ -101,12 +144,14 @@ static BOOL lidIsClosed(void){
 -(void)fail:(NSString*)s{[self stop]; self.label.stringValue=s;}
 -(void)start:(id)sender{
  if(self.screen){[self fail:@"Disconnected. Click Start to reconnect."];return;}
- if(!CGPreflightScreenCaptureAccess()){
- self.label.stringValue=@"Allow TabViewLab in System Settings → Privacy & Security → Screen & System Audio Recording. Then reopen TabView and click Start.";
- CGRequestScreenCaptureAccess();return;}
- if([adb(@[@"devices"]) componentsSeparatedByString:@"\n"].count==1){adb(@[@"reconnect",@"offline"]);sleep(2);}
+ if(!CGPreflightScreenCaptureAccess()){[self video:nil];return;}
+ NSString *devices=adb(@[@"devices"]);
+ if([devices containsString:@"unauthorized"]){[self fail:@"Approve USB debugging on the tablet for this Mac, then click Start again."];return;}
  self.serial=adb(@[@"-d",@"get-serialno"]);
- if(!self.serial.length||![adb(@[@"-d",@"shell",@"getprop",@"ro.product.model"]) isEqual:@"SM-X115"]){[self fail:@"Connect one Galaxy Tab A9 via USB and authorise USB debugging on the tablet."];return;}
+ if(!self.serial.length||[self.serial isEqual:@"unknown"]){[self fail:@"Connect one Galaxy Tab A9 with a data cable. Open TabView on the tablet and check USB debugging."];return;}
+ NSString *model=adb(@[@"-d",@"shell",@"getprop",@"ro.product.model"]);
+ if(!([model isEqual:@"SM-X115"]||[model isEqual:@"SM-X110"])){[self fail:@"This version supports Galaxy Tab A9 models SM-X110 and SM-X115."];return;}
+ if(![adb(@[@"-d",@"shell",@"pm",@"path",@"local.tabview.a9"]) hasPrefix:@"package:"]){[self fail:@"Install TabView.apk on your tablet. Open it, then click Start again."];return;}
  const NSUInteger frameWidth=self.orientation.selectedSegment==1?640:1340;
  const NSUInteger frameHeight=self.orientation.selectedSegment==1?1072:800;
  self.orientation.enabled=NO;
@@ -297,7 +342,7 @@ static BOOL push(int fd,NSData *data){
  }
  uint32_t size=htonl(packet.length);
  if(!push(fd,[NSData dataWithBytes:&size length:4])||!push(fd,packet)){atomic_store(&failed,true);return;}
- if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over USB  •  %lu × %lu  •  up to 60 FPS\n%@",(unsigned long)frameWidth,(unsigned long)frameHeight,AXIsProcessTrusted()?@"Tap to click. Swipe vertically to scroll.":@"For touch, allow TabViewLab in Privacy & Security > Accessibility."];}});}});
+ if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over USB  •  %lu × %lu  •  up to 60 FPS\n%@",(unsigned long)frameWidth,(unsigned long)frameHeight,AXIsProcessTrusted()?@"Tap to click. Swipe vertically to scroll.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
  if(e)break;
  }}
  shutdown(fd,SHUT_RDWR);
@@ -322,7 +367,7 @@ static BOOL push(int fd,NSData *data){
  self.label.stringValue=@"Opening TabView on your tablet…";
  NSString *serial=self.serial,*link=self.port,*destination=[NSString stringWithFormat:@"tcp:%u",ntohs(a.sin_port)];
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
- NSString *receiver=[adb(@[@"-s",serial,@"shell",@"pm",@"path",@"local.tabview.trial"]) hasPrefix:@"package:"]?@"local.tabview.trial/.Display":@"local.tabview.usb/.Display";
+ NSString *receiver=@"local.tabview.a9/.Display";
  NSArray *launch=@[@"-s",serial,@"shell",@"am",@"start",@"-n",receiver,@"--es",@"session",k,@"--ei",@"port",port,@"--ei",@"width",@(frameWidth).stringValue,@"--ei",@"height",@(frameHeight).stringValue];
  adb(launch);BOOL retry=NO;
  while(self.key==k){@autoreleasepool{sleep(4);if(self.key!=k)break;

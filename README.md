@@ -1,29 +1,52 @@
-# TabViewLab
+# TabView 2.8
 
-Use a Samsung Galaxy Tab A9 (SM-X115) as a wired second display for an Apple silicon Mac. The app streams H.264 video over USB and sends tablet gestures back to macOS. It does not stream audio.
+Use a Galaxy Tab A9 as a second Mac display over USB. Tap to click, scroll with one finger and drag windows between screens.
 
-Landscape uses 1340 × 800 and targets 60 FPS. Portrait uses 640 × 1072 and supports rotation through 180 degrees. The original setup averaged 59.83 displayed FPS across three short landscape tests, including repeated frames. See [timing results](Timing.md). Other devices and macOS versions may behave differently. The Mac app uses private virtual display APIs.
+## Download both apps
 
-## Start
+| On your Mac | On your Galaxy Tab A9 |
+| :--- | :--- |
+| **[Download TabView.dmg](https://github.com/apoorrvs/TabViewLab/releases/download/v2.8/TabView.dmg)** | **[Download TabView.apk](https://github.com/apoorrvs/TabViewLab/releases/download/v2.8/TabView.apk)** |
+| macOS 14 or later · Apple silicon or Intel | Android 10 or later · SM-X110 or SM-X115 |
 
-1. Install Android SDK Platform Tools in `~/Library/Android/sdk/platform-tools`. The Mac app also checks `/opt/homebrew/bin/adb` and `/usr/local/bin/adb`.
-2. Connect one tablet with a USB data cable. Enable USB debugging and authorise your Mac. Install the included receiver once with `~/Library/Android/sdk/platform-tools/adb -d install -r TabViewLab.apk`. The receiver has no launcher icon.
-3. Extract `TabViewLab-macOS-arm64.zip`, or build the app locally. The archive is ad hoc signed and has no Apple notarisation. If macOS blocks it, build from source.
-4. Open TabViewLab. Select an orientation and click Start. Allow screen recording for video. Mac Accessibility control is optional for touch and gives the app broad control over other apps. Grant it only if you trust this build.
-5. Click Stop before disconnecting or changing orientation. Use Stop and Start to reconnect.
+[All 2.8 downloads and checksums](https://github.com/apoorrvs/TabViewLab/releases/tag/v2.8) · This repository is private. Sign in with an account that has access, or ask the owner to send both files. The older TabViewLab ZIP and APK in the source tree belong to a different build.
 
-The archive uses standard ADB locations in place of the original development path. The Android APK is the tested version. The portable Mac build passed compilation and signature checks. The timing tests used the original Mac build.
+## Quick start
+
+1. **Install on the Mac.** Open the DMG, drag TabView to Applications, eject the disk image and open TabView from Applications. The USB tool is included.
+2. **Allow video.** Click **Allow Screen Recording** and enable TabView in System Settings. Reopen it if prompted. For touch and typing, also select **Allow Accessibility**. This gives TabView broad control of your Mac. You can skip it for display-only use.
+3. **Install on the tablet.** Open the APK and then open TabView. Tap **Open Developer options** and turn on **USB debugging**. If Developer options is missing, go to Settings > About tablet > Software information and tap **Build number** seven times. Return to Settings > Developer options.
+4. **Connect with a USB data cable.** Click **Start** on the Mac. Approve USB debugging on the tablet only for a Mac you trust. Click **Start** again if prompted.
+5. **Move a window across.** Drag it past the edge of the Mac display. To change which edge, open System Settings > Displays > Arrange.
+
+**Next time**, connect the cable, open TabView on the Mac and click **Start**. Click **Stop** before unplugging or changing orientation. Turn off USB debugging when you finish. Enable it again for the next session.
 
 ## Controls
 
-Tap to click. Swipe vertically to scroll. Hold a window title bar for half a second, drag and release. Adjust screen placement in System Settings under Displays.
+- **Tap** to click. **Swipe vertically** to scroll.
+- **Drag** by holding a title bar for half a second, then moving your finger.
+- **Portrait** supports both upright and upside-down positions.
+- **Closed lid** requires the Mac to stay awake. Connect power and start the stream before closing the lid. Tap a text field, then **Keyboard**. Reopen the lid if the Mac sleeps.
 
-For closed-lid use, connect Mac power before starting. Tap a text field, then tap Keyboard. Opening the lid hides the keyboard. If the Mac sleeps, reopen the lid.
+## If setup stalls
 
-The optional `zsh restore-animations.command` restores the tablet's three animation scales to 1×. Streaming does not require it.
+- The Mac app is ad hoc signed and has no Apple notarisation. macOS may block it. Verify the source before running it or build it locally.
+- If the tablet stays blank, check the cable, USB debugging and the authorisation prompt. Connect only one tablet and click **Stop**, then **Start**.
+- If video works but touch does not, enable TabView in the Mac's Privacy & Security settings under Accessibility or System & App Protection Override. Android needs no Accessibility service.
+- Use the matching 2.8 apps on both devices. They install separately from TabViewLab.
 
-## Build
+## Performance and compatibility
 
-Install Xcode command line tools, JDK 21, Android SDK Platform 35 and Build Tools 35.0.0. Run `bash build.sh`. Each build goes to a separate `rebuild.*` folder. Set `ANDROID_HOME`, `BUILD_TOOLS`, `ANDROID_JAR` or `JAVA_HOME` to override the defaults.
+Landscape targets 60 FPS at 1340 × 800. Portrait uses 640 × 1072. The earlier SM-X115 setup averaged 59.83 displayed FPS including repeated frames in [three short tests](Timing.md). These results do not guarantee 60 FPS. The 2.8 installers passed package checks. A complete connection on a second Mac and SM-X110 remains untested.
 
-The first build creates a private signing key and password under `~/.tabview`. Back these up securely. To use an existing signing identity, set `TABVIEW_KEY` and `TABVIEW_PASS_FILE` to absolute paths. Android requires the original key to update an installed APK. A new key cannot update the included APK in place.
+The Mac app uses private virtual display APIs. Compatibility can change with macOS. The stream carries video without audio.
+
+## Build from source
+
+Install Xcode command line tools, JDK 21, Android SDK Platform 35, Build Tools 35.0.0 and Platform Tools. Set `ANDROID_HOME` if the SDK is outside `~/Library/Android/sdk`.
+
+1. Run `bash build.sh` from the repository root.
+2. Copy the build directory printed by the script. Run `bash package.sh ./rebuild.XXXXXX` with that directory in place of the example.
+3. Find the DMG and APK in the build directory's `dist` folder.
+
+The first build creates a signing key and password in `~/.tabview`. Keep them private. To reuse a signing identity, set `TABVIEW_KEY` and `TABVIEW_PASS_FILE` to absolute paths. Updating an installed APK requires its original key.
