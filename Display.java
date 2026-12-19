@@ -82,6 +82,7 @@ public class Display extends Activity {
   }
   return true;
  }
+ Discovery discovery;
  ScrollView setup;
  TextView usb;
  boolean debugging(){
@@ -105,6 +106,7 @@ public class Display extends Activity {
   int pad=(int)(32*getResources().getDisplayMetrics().density);
   box.setPadding(pad*2,pad,pad*2,pad);setup.addView(box);
   line(box,"TabView   /   USB setup",26,Color.WHITE);
+  discovery=new Discovery(this,box);
   usb=line(box,"",18,0xff78e3cb);
   line(box,"1. If Developer options is missing, open Settings > About tablet > Software information. Tap Build number seven times. Return to Settings > Developer options and turn on USB debugging.",16,0xffdae5f6);
   Button b=new Button(this);b.setText("Open Developer options");b.setAllCaps(false);
@@ -114,6 +116,7 @@ public class Display extends Activity {
   layout.addView(setup,-1,-1);
  }
  void refreshSetup(){
+  if(key!=null)discovery.stop();
   setup.setVisibility(key==null?View.VISIBLE:View.GONE);
   if(key==null)usb.setText(debugging()?"USB debugging is on. Connect your Mac.":"Check USB debugging in Developer options.");
  }
@@ -166,7 +169,7 @@ public class Display extends Activity {
  }
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(!f)cancelGesture();if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
  public void onResume(){super.onResume();refreshSetup();resumed=true;updatePortraitSensor();start();}
- public void onPause(){resumed=false;updatePortraitSensor();stop();super.onPause();}
+ public void onPause(){discovery.stop();resumed=false;updatePortraitSensor();stop();super.onPause();}
  synchronized void stop(){keyboard.setClosed(false);cancelGesture();generation++;try{if(active!=null)active.close();}catch(Exception e){}active=null;worker=null;runningKey=null;}
  void start(){if(!resumed)return;
  if(key==null||!screen.getHolder().getSurface().isValid())return;

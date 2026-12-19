@@ -14,12 +14,12 @@ mkdir -p "$app/Contents/Resources"
 cp "$tools/adb" "$app/Contents/MacOS/adb"
 cp "$tools/NOTICE.txt" "$app/Contents/Resources/Platform-Tools-NOTICE.txt"
 cp Info.plist "$app/Contents/"
-clang -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -I "$root" -O2 -fobjc-arc -fmodules -framework IOKit -framework VideoToolbox -framework Cocoa -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework CoreGraphics main.m -o "$app/Contents/MacOS/TabView"
+clang -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -I "$root" -O2 -fobjc-arc -fmodules -framework Network -framework IOKit -framework VideoToolbox -framework Cocoa -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework CoreGraphics main.m -o "$app/Contents/MacOS/TabView"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 cd "$out"
 jar="${ANDROID_JAR:-$sdk/platforms/android-35/android.jar}"
-javac --release 11 -cp "$jar" -d classes "$root/Display.java" "$root/Keyboard.java"
+javac --release 11 -cp "$jar" -d classes "$root/Discovery.java" "$root/Display.java" "$root/Keyboard.java"
 d8 --min-api 29 --lib "$jar" --output dex classes/local/tabview/a9/*.class
 aapt2 link -I "$jar" --manifest "$root/AndroidManifest.xml" -o raw.apk
 (cd dex && zip -q ../raw.apk classes.dex)

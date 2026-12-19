@@ -1,6 +1,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import "Drag.h"
+#import "Discovery.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <arpa/inet.h>
 #import <unistd.h>
@@ -38,6 +39,7 @@ static NSString *adb(NSArray *args){
 }
 @interface Controller:NSObject<NSApplicationDelegate,SCStreamOutput,SCStreamDelegate>
 @property NSWindow *win;
+@property TVDiscovery *discovery;
 @property NSTextField *label;
 @property NSButton *button,*videoButton,*touchButton;
 @property NSSegmentedControl *orientation;
@@ -61,10 +63,10 @@ static NSString *adb(NSArray *args){
  self.drag=[TVDrag new];
  self.frameReady=[NSCondition new];
  self.sock=-1;
- self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,362) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+ self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,402) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
  self.win.title=@"TabView"; self.win.releasedWhenClosed=NO;
  NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB"];
- title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,304,410,34);
+ title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,344,410,34);
  [self.win.contentView addSubview:title];
  self.label=[NSTextField wrappingLabelWithString:@"Connect the tablet by USB. Click Start to extend your desktop. Stop the stream before changing orientation."];
  self.label.frame=NSMakeRect(24,104,410,74);self.label.font=[NSFont systemFontOfSize:14];[self.win.contentView addSubview:self.label];
@@ -75,11 +77,20 @@ static NSString *adb(NSArray *args){
  self.button=[NSButton buttonWithTitle:@"Start" target:self action:@selector(start:)];
  self.button.frame=NSMakeRect(296,18,140,35);self.button.keyEquivalent=@"\r";[self.win.contentView addSubview:self.button];
  NSTextField *note=[NSTextField wrappingLabelWithString:@"Screen Recording sends the second display. Accessibility lets tablet gestures and typing control your Mac. It is optional."];
- note.frame=NSMakeRect(24,244,412,55);note.font=[NSFont systemFontOfSize:13];[self.win.contentView addSubview:note];
+ note.frame=NSMakeRect(24,284,412,55);note.font=[NSFont systemFontOfSize:13];[self.win.contentView addSubview:note];
  self.videoButton=[NSButton buttonWithTitle:@"Allow Screen Recording" target:self action:@selector(video:)];
  self.touchButton=[NSButton buttonWithTitle:@"Allow Accessibility" target:self action:@selector(touchAccess:)];
- self.videoButton.frame=NSMakeRect(20,196,215,38);self.touchButton.frame=NSMakeRect(235,196,202,38);
+ self.videoButton.frame=NSMakeRect(20,236,215,38);self.touchButton.frame=NSMakeRect(235,236,202,38);
  [self.win.contentView addSubview:self.videoButton];[self.win.contentView addSubview:self.touchButton];
+ self.discovery=[TVDiscovery new];
+ self.discovery.button=[NSButton buttonWithTitle:@"Find tablets" target:self.discovery action:@selector(toggle:)];
+ self.discovery.button.frame=NSMakeRect(19,189,136,35);
+ self.discovery.status=[NSTextField labelWithString:@"Discovery off"];
+ self.discovery.status.font=[NSFont systemFontOfSize:12];
+ self.discovery.status.frame=NSMakeRect(168,194,270,22);
+ self.discovery.status.alignment=NSTextAlignmentRight;
+ [self.win.contentView addSubview:self.discovery.button];
+ [self.win.contentView addSubview:self.discovery.status];
  [self.win center];[self.win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
  [self refreshPermissions];
  if(!CGPreflightScreenCaptureAccess()||!AXIsProcessTrusted()){
@@ -123,7 +134,7 @@ static NSString *adb(NSArray *args){
  [self refreshPermissions];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app{return YES;}
--(void)applicationWillTerminate:(NSNotification*)n{[self stop];}
+-(void)applicationWillTerminate:(NSNotification*)n{[self.discovery stop:@""];[self stop];}
 static BOOL lidIsClosed(void){
  io_service_t root=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IOPMrootDomain"));
  if(!root)return NO;

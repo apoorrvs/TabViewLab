@@ -22,5 +22,9 @@
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Show the TabView virtual desktop on the tablet via USB.</string>
+    <key>NSBonjourServices</key>
+    <array><string>_tabview._udp</string></array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Find tablets that have enabled TabView discovery on your local network.</string>
 </dict>
 </plist>
