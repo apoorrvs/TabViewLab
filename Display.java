@@ -1,0 +1,231 @@
+package local.tabview.trial;
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import android.graphics.*;
+import android.media.*;
+import java.net.*;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
+public class Display extends Activity {
+ SurfaceView screen; TextView label; volatile Socket active; volatile int generation; String key; int port; int videoWidth=1340,videoHeight=800; boolean resumed; Thread worker; String runningKey; int runningPort,runningWidth,runningHeight;
+ final HandlerThread gestures=new HandlerThread("usb-touch");
+ Handler sender;
+ float downX,downY,lastY;
+ boolean tracking,scrolling;
+ static final int HOLD_MS=450;
+ int slop;
+ public void onDestroy(){gestures.quitSafely();super.onDestroy();}
+ void sendGesture(View v,int type,float x,float y,int delta){
+  Socket target=active;
+  if(target==null)return;
+  int nx=Math.round(65535*Math.max(0,Math.min(1,x/Math.max(1,v.getWidth()-1))));
+  int ny=Math.round(65535*Math.max(0,Math.min(1,y/Math.max(1,v.getHeight()-1))));
+  byte[] packet=ByteBuffer.allocate(16).putInt(type).putInt(nx).putInt(ny).putInt(delta).array();
+  sender.post(()->{
+   if(target!=active)return;
+   try{target.getOutputStream().write(packet);}
+   catch(IOException e){try{target.close();}catch(IOException ignored){}}
+  });
+ }
+ boolean dragging;
+ float dragX,dragY;
+ Socket gestureSocket;
+ final Runnable beginDrag=()->{
+  if(tracking&&!scrolling&&gestureSocket!=null&&gestureSocket==active&&label.getVisibility()!=View.VISIBLE){
+   dragging=true;
+   screen.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+   sendGesture(screen,5,downX,downY,0);
+  }
+ };
+ void cancelGesture(){
+  if(screen!=null)screen.removeCallbacks(beginDrag);
+  if(dragging&&gestureSocket==active)sendGesture(screen,7,dragX,dragY,0);
+  tracking=scrolling=dragging=false;
+  gestureSocket=null;
+ }
+ boolean touch(View v,MotionEvent e){
+  int a=e.getActionMasked();
+  if(e.getPointerCount()!=1||a==MotionEvent.ACTION_CANCEL||label.getVisibility()==View.VISIBLE){
+   cancelGesture();return true;
+  }
+  float x=e.getX(),y=e.getY();
+  if(a==MotionEvent.ACTION_DOWN){
+   cancelGesture();
+   keyboard.endComposition();
+   gestureSocket=active;
+   downX=dragX=x;downY=dragY=lastY=y;tracking=true;
+   v.postDelayed(beginDrag,Math.max(0L,e.getDownTime()+HOLD_MS-SystemClock.uptimeMillis()));
+  }else if(tracking&&(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_UP)){
+   if(gestureSocket!=active){cancelGesture();return true;}
+   if(dragging){
+    dragX=x;dragY=y;
+    if(a==MotionEvent.ACTION_UP)cancelGesture();
+    else sendGesture(v,6,x,y,0);
+    return true;
+   }
+   if(!scrolling&&Math.hypot(x-downX,y-downY)>slop){
+    v.removeCallbacks(beginDrag);
+    if(Math.abs(x-downX)>Math.abs(y-downY)){cancelGesture();return true;}
+    scrolling=true;
+   }
+   if(scrolling){
+    int dy=Math.round((y-lastY)*videoHeight/Math.max(1,v.getHeight()));
+    if(dy!=0){sendGesture(v,2,downX,downY,dy);lastY=y;}
+   }else if(a==MotionEvent.ACTION_UP){
+    sendGesture(v,1,x,y,0);
+   }
+   if(a==MotionEvent.ACTION_UP)cancelGesture();
+  }
+  return true;
+ }
+ Keyboard keyboard;
+ OrientationEventListener portraitSensor;
+ void updatePortraitSensor(){
+  if(resumed&&key!=null&&videoWidth<videoHeight)portraitSensor.enable();
+  else portraitSensor.disable();
+ }
+ public void onCreate(Bundle b){super.onCreate(b);
+ portraitSensor=new OrientationEventListener(this,android.hardware.SensorManager.SENSOR_DELAY_UI){
+  public void onOrientationChanged(int angle){
+   if(!resumed||key==null||videoWidth>=videoHeight||angle==ORIENTATION_UNKNOWN)return;
+   // The Tab A9 is naturally portrait. Keep the last direction while held sideways.
+   int target;
+   if(angle<=40||angle>=320)target=ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+   else if(angle>=140&&angle<=220)target=ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
+   else return;
+   if(getRequestedOrientation()!=target){cancelGesture();setRequestedOrientation(target);}
+  }
+ };
+ FrameLayout layout=new FrameLayout(this);layout.setBackgroundColor(Color.BLACK);
+ gestures.start();sender=new Handler(gestures.getLooper());slop=ViewConfiguration.get(this).getScaledTouchSlop();
+ screen=new SurfaceView(this);screen.setOnTouchListener(this::touch);layout.addView(screen,-1,-1);
+ keyboard=new Keyboard(this,layout);
+ label=new TextView(this);label.setGravity(Gravity.CENTER);label.setTextSize(20);label.setTextColor(Color.WHITE);
+ label.setBackgroundColor(0xff0c1524);layout.addView(label,-1,-1);
+ label.setText("Connect your Mac by USB and click Start in TabView Lab.");
+ setContentView(layout); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+ read(getIntent());
+ screen.getHolder().addCallback(new SurfaceHolder.Callback(){
+ public void surfaceCreated(SurfaceHolder h){}
+ public void surfaceChanged(SurfaceHolder h,int f,int w,int height){start();}
+ public void surfaceDestroyed(SurfaceHolder h){stop();}
+ });}
+ void read(android.content.Intent i){String s=i.getStringExtra("session");int p=i.getIntExtra("port",0);
+ int width=i.getIntExtra("width",1340),height=i.getIntExtra("height",800);
+ if(!((width==1340&&height==800)||(width==640&&height==1072))){key=null;port=0;return;}
+ if(p>1024&&p<65536&&s!=null&&s.matches("[a-fA-F0-9-]{36}")){key=s;port=p;videoWidth=width;videoHeight=height;
+ if(width>height)setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+ else if(getRequestedOrientation()!=ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT)
+  setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+ }else{key=null;port=0;}}
+ public void onNewIntent(android.content.Intent i){
+  super.onNewIntent(i);
+  // Launching from the app icon carries no USB session. Keep the current one.
+  if(!i.hasExtra("session")){start();return;}
+  stop();
+  setIntent(i);read(i);updatePortraitSensor();start();
+ }
+ public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(!f)cancelGesture();if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
+ public void onResume(){super.onResume();resumed=true;updatePortraitSensor();start();}
+ public void onPause(){resumed=false;updatePortraitSensor();stop();super.onPause();}
+ synchronized void stop(){keyboard.setClosed(false);cancelGesture();generation++;try{if(active!=null)active.close();}catch(Exception e){}active=null;worker=null;runningKey=null;}
+ void start(){if(!resumed)return;
+ if(key==null||!screen.getHolder().getSurface().isValid())return;
+ Rect r=screen.getHolder().getSurfaceFrame();
+ if((r.width()>r.height())!=(videoWidth>videoHeight)){stop();return;}
+ synchronized(this){
+ if(worker!=null&&worker.isAlive()&&key.equals(runningKey)&&port==runningPort&&videoWidth==runningWidth&&videoHeight==runningHeight)return;
+ stop();int g=generation,p=port,w=videoWidth,h=videoHeight;String k=key;
+ label.setVisibility(View.VISIBLE);label.setText("Connecting to TabView Lab…");
+ runningKey=k;runningPort=p;runningWidth=w;runningHeight=h;
+ worker=new Thread(()->stream(g,p,k,w,h),"tabview-stream");worker.start();}}
+ void stream(int g,int p,String k,int w,int h){
+ int retryMs=250;
+ while(g==generation){
+ try(Socket socket=new Socket()){
+ synchronized(this){if(g!=generation)return;active=socket;}socket.connect(new InetSocketAddress("127.0.0.1",p),1500);socket.setTcpNoDelay(true);socket.setSoTimeout(4500);
+ socket.getOutputStream().write(k.getBytes("US-ASCII"));DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream(),65536));
+ int first=in.readInt();if(g!=generation)return;
+ if(first!=-60)throw new IOException("Unsupported stream format");
+ Surface surface=screen.getHolder().getSurface();if(!surface.isValid())throw new IOException();
+ MediaCodec codec=MediaCodec.createDecoderByType("video/avc");
+ try{
+ MediaFormat fmt=MediaFormat.createVideoFormat("video/avc",w,h);
+ fmt.setInteger(MediaFormat.KEY_FRAME_RATE,60);fmt.setInteger(MediaFormat.KEY_OPERATING_RATE,w==1340&&h==800?120:60);fmt.setInteger(MediaFormat.KEY_PRIORITY,0);
+ if(codec.getCodecInfo().getCapabilitiesForType("video/avc").isFeatureSupported("low-latency"))fmt.setInteger("low-latency",1);
+ codec.configure(fmt,surface,null,0);
+ AtomicBoolean draining=new AtomicBoolean(true);
+
+ Thread output=null;boolean started=false;
+ try{
+ // Only the first frame of this connection may clear the reconnect overlay.
+ AtomicBoolean firstFrame=new AtomicBoolean(true);
+ codec.setOnFrameRenderedListener((mc,pts,nano)->{
+  if(g==generation&&active==socket&&firstFrame.compareAndSet(true,false)){
+   label.setVisibility(View.GONE);
+   try{mc.setOnFrameRenderedListener(null,null);}catch(IllegalStateException ignored){}
+  }
+ },new Handler(getMainLooper()));
+ codec.start();started=true;
+ output=new Thread(()->{
+ long due=0;
+ MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+ try{while(draining.get()&&g==generation){
+ int out=codec.dequeueOutputBuffer(info,10000);
+ if(out>=0){
+  // Only drop decoded frames if a newer one is already ready for display.
+  int next;
+  while(draining.get()&&g==generation&&(next=codec.dequeueOutputBuffer(info,0))>=0){
+   codec.releaseOutputBuffer(out,false);
+   out=next;
+  }
+  if(w==1340&&h==800&&draining.get()&&g==generation){
+   // Align consecutive frames to one 60 Hz interval. Reset after a stall or burst.
+   long now=System.nanoTime();
+   long target=now+36000000L;
+   // Correct drift gradually to avoid jitter from individual decode times.
+   if(due==0||due<target-13000000L||due>target+15000000L)due=target;
+   else due+=(target-due)/32;
+   codec.releaseOutputBuffer(out,due);
+   due+=16666667L;
+  }else codec.releaseOutputBuffer(out,draining.get()&&g==generation);
+ }
+ }}catch(IllegalStateException e){draining.set(false);try{socket.close();}catch(IOException ignored){}}
+ },"video-output");
+ output.start();
+ byte[] bytes=new byte[3000000];
+ while(g==generation&&draining.get()){int len=in.readInt();
+ if(len==-61||len==-62){
+  boolean closed=len==-61;
+  runOnUiThread(()->{if(g==generation&&active==socket)keyboard.setClosed(closed);});
+  continue;
+ }
+ if(len<=0||len>bytes.length)break;in.readFully(bytes,0,len);
+ int slot=-1;
+ long deadline=SystemClock.elapsedRealtime()+2000;
+ while(slot<0&&g==generation&&draining.get()){
+  slot=codec.dequeueInputBuffer(10000);
+  if(slot<0&&SystemClock.elapsedRealtime()>=deadline)throw new IOException("Decoder stalled");
+ }
+ if(slot<0)break;
+ ByteBuffer input=codec.getInputBuffer(slot);if(input==null)throw new IOException("Decoder input buffer unavailable");
+ if(input.capacity()<len)throw new IOException("Frame exceeds decoder capacity");
+ input.clear();input.put(bytes,0,len);
+ codec.queueInputBuffer(slot,0,len,System.nanoTime()/1000,0);
+ retryMs=250;
+ }
+ }finally{draining.set(false);if(output!=null)output.join();if(started)try{codec.stop();}catch(IllegalStateException ignored){}}
+ }finally{codec.release();}
+ }catch(Exception e){
+  if(g==generation&&retryMs<2000)android.util.Log.w("TabView",e.toString());
+ }finally{
+  synchronized(this){if(g==generation)active=null;}
+ }
+  if(g!=generation)return;
+ runOnUiThread(()->{if(g==generation&&active==null){cancelGesture();keyboard.setClosed(false);label.setText("TabView   /   USB\n\nReconnecting… Check the cable and the Mac app.");label.setVisibility(0);}});
+ SystemClock.sleep(retryMs);retryMs=Math.min(2000,retryMs*2);
+ }}}

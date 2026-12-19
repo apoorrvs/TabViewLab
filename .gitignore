@@ -1,0 +1,10 @@
+.DS_Store
+rebuild.*/
+*.p12
+*.keystore
+*.jks
+*.pem
+pass
+.env*
+local.properties
+*.idsig
