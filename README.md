@@ -9,7 +9,7 @@ Use a Galaxy Tab A9 as a second Mac display over USB. Tap to click, scroll with 
 | **[Download TabView.dmg](https://github.com/apoorrvs/TabViewLab/releases/download/v2.8/TabView.dmg)** | **[Download TabView.apk](https://github.com/apoorrvs/TabViewLab/releases/download/v2.8/TabView.apk)** |
 | macOS 14 or later · Apple silicon or Intel | Android 10 or later · SM-X110 or SM-X115 |
 
-[All 2.8 downloads and checksums](https://github.com/apoorrvs/TabViewLab/releases/tag/v2.8) · This repository is private. Sign in with an account that has access, or ask the owner to send both files. The older TabViewLab ZIP and APK in the source tree belong to a different build.
+[All 2.8 downloads and checksums](https://github.com/apoorrvs/TabViewLab/releases/tag/v2.8) · Both installers are public. No GitHub account is required. The older TabViewLab ZIP and APK in the source tree belong to a different build.
 
 ## Quick start
 
