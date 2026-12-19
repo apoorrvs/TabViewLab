@@ -15,3 +15,9 @@ For a Mac-only check, compile and run the local Bonjour fixture.
 clang -fobjc-arc -fmodules -framework Cocoa -framework Network TestDiscovery.m -o /tmp/tabview-discovery-test
 /tmp/tabview-discovery-test
 ```
+
+## Tablet identity
+
+Tap **Show tablet identity** in the preview to create or reuse an Android Keystore signing key. The button displays the first 128 bits of the public key's SHA-256 fingerprint after a local signature check. The ID stays off Bonjour. The temporary discovery name changes on each search.
+
+This tests local key possession only. The Mac has no trusted key yet. Future pairing must authenticate the full keys on both devices. To check persistence, stop the preview process, reopen it and compare the displayed IDs.

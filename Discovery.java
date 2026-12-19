@@ -22,6 +22,28 @@ final class Discovery {
   button.setText("Show on local network for 60 seconds");
   button.setOnClickListener(v->{if(current==null)start();else stop();});
   box.addView(button);
+  Button identity=new Button(context);
+  identity.setAllCaps(false);
+  identity.setText("Show tablet identity");
+  identity.setOnClickListener(v->{
+   identity.setEnabled(false);
+   identity.setText("Checking tablet key…");
+   new Thread(()->{
+    try{
+     String fingerprint=TabletIdentity.verifiedFingerprint();
+     identity.post(()->{
+      identity.setText("Tablet ID   "+fingerprint+"   •   Unpaired");
+      identity.setEnabled(true);
+     });
+    }catch(java.security.GeneralSecurityException|IOException|RuntimeException e){
+     identity.post(()->{
+      identity.setText("Tablet key unavailable. Tap to retry");
+      identity.setEnabled(true);
+     });
+    }
+   },"tablet-identity").start();
+  });
+  box.addView(identity);
  }
 
  // Reserve an ephemeral port for DNS-SD. No datagrams are read or answered.
