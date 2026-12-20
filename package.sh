@@ -7,7 +7,7 @@ stage=$(mktemp -d "$build/image.XXXXXX")
 ditto "$build/TabView.app" "$stage/TabView.app"
 ln -s /Applications "$stage/Applications"
 cp Install.txt "$stage/Read Me.txt"
-hdiutil create -volname "TabView 2.8" -srcfolder "$stage" -format UDZO -fs HFS+ "$out/TabView.dmg"
+hdiutil create -volname "TabView 3.0" -srcfolder "$stage" -format UDZO -fs HFS+ "$out/TabView.dmg"
 cp "$build/TabView.apk" "$out/TabView.apk"
 hdiutil verify "$out/TabView.dmg"
 mount=$(mktemp -d "$build/verify.XXXXXX")

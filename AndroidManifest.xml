@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tabview.a9" android:versionCode="10" android:versionName="2.8">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tabview.a9" android:versionCode="11" android:versionName="3.0">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <application android:allowBackup="false" android:label="TabView" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:icon="@android:drawable/ic_menu_slideshow">
