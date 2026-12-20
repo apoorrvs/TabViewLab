@@ -1,6 +1,8 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import "Drag.h"
+#import "Panel.h"
+#import "ExternalKeyboard.h"
 #import "MacIdentity.h"
 #import "Discovery.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -53,6 +55,9 @@ static NSString *adb(NSArray *args){
 @property NSCondition *frameReady;
 @property NSTimer *lidTimer;
 @property BOOL lidClosed;
+@property uint64_t tapCheckSeq;
+@property (atomic) uint64_t inputSeq;
+@property (atomic) BOOL inputFocused;
 @property id activity;
 @property NSString *key;
 @property NSObject *touchClient;
@@ -61,13 +66,16 @@ static NSString *adb(NSArray *args){
 @property NSString *serial;
 @property int sock;
 @property BOOL launched;
+@property NSButton *panelButton;
+@property CGDirectDisplayID hiddenPanel;
+@property(atomic) int64_t lastSentUS;
 @end
 @implementation Controller
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
  self.drag=[TVDrag new];
  self.frameReady=[NSCondition new];
  self.sock=-1;
- self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,402) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+ self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,446) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
  self.win.title=@"TabView"; self.win.releasedWhenClosed=NO;
  NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB + Wi-Fi"];
  title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,344,410,34);
@@ -114,6 +122,13 @@ static NSString *adb(NSArray *args){
  self.discovery.status.alignment=NSTextAlignmentRight;
  [self.win.contentView addSubview:self.discovery.button];
  [self.win.contentView addSubview:self.discovery.status];
+ for(NSView *view in self.win.contentView.subviews)
+  [view setFrameOrigin:NSMakePoint(view.frame.origin.x,view.frame.origin.y+44)];
+ self.panelButton=[NSButton buttonWithTitle:@"Turn off Mac display" target:self action:@selector(togglePanel:)];
+ self.panelButton.enabled=NO;
+ self.panelButton.frame=NSMakeRect(19,18,417,35);
+ self.panelButton.toolTip=@"Keep the keyboard and trackpad active. The Mac display returns when streaming stops.";
+ [self.win.contentView addSubview:self.panelButton];
  [self.win center];[self.win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
  [self refreshPermissions];
  if(!CGPreflightScreenCaptureAccess()||!AXIsProcessTrusted()){
@@ -178,8 +193,120 @@ static BOOL lidIsClosed(void){
  IOObjectRelease(root);
  return [value isEqual:@YES];
 }
+static BOOL isAXTextInput(AXUIElementRef el){
+ if(!el)return NO;
+ CFTypeRef enabled=NULL;
+ if(AXUIElementCopyAttributeValue(el,kAXEnabledAttribute,&enabled)==kAXErrorSuccess&&enabled){
+  BOOL off=[(__bridge id)enabled isEqual:@NO];
+  CFRelease(enabled);
+  if(off)return NO;
+ }
+ CFTypeRef role=NULL;
+ if(AXUIElementCopyAttributeValue(el,kAXRoleAttribute,&role)==kAXErrorSuccess&&role){
+  NSString *r=(__bridge NSString*)role;
+  BOOL match=[r isEqualToString:(__bridge NSString*)kAXTextFieldRole]
+      ||[r isEqualToString:(__bridge NSString*)kAXTextAreaRole]
+      ||[r isEqualToString:(__bridge NSString*)kAXComboBoxRole];
+  CFRelease(role);
+  if(match)return YES;
+ }
+ CFTypeRef subrole=NULL;
+ if(AXUIElementCopyAttributeValue(el,kAXSubroleAttribute,&subrole)==kAXErrorSuccess&&subrole){
+  NSString *sr=(__bridge NSString*)subrole;
+  BOOL match=[sr isEqualToString:(__bridge NSString*)kAXSearchFieldSubrole]
+      ||[sr isEqualToString:@"AXSecureTextField"];
+  CFRelease(subrole);
+  if(match)return YES;
+ }
+ CFTypeRef editable=NULL;
+ if(AXUIElementCopyAttributeValue(el,CFSTR("AXEditable"),&editable)==kAXErrorSuccess&&editable){
+  BOOL yes=[(__bridge id)editable isEqual:@YES];
+  CFRelease(editable);
+  if(yes)return YES;
+ }
+ CFTypeRef sel=NULL;
+ if(AXUIElementCopyAttributeValue(el,kAXSelectedTextRangeAttribute,&sel)==kAXErrorSuccess&&sel){
+  CFRelease(sel);
+  Boolean settable=false;
+  if(AXUIElementIsAttributeSettable(el,kAXValueAttribute,&settable)==kAXErrorSuccess&&settable)return YES;
+ }
+ return NO;
+}
+static BOOL fieldContainsPoint(AXUIElementRef field,CGPoint point){
+ CFTypeRef pos=NULL,size=NULL;
+ CGPoint origin;CGSize extent;
+ BOOL inside=AXUIElementCopyAttributeValue(field,kAXPositionAttribute,&pos)==kAXErrorSuccess&&pos&&
+  CFGetTypeID(pos)==AXValueGetTypeID()&&AXValueGetValue(pos,kAXValueCGPointType,&origin)&&
+  AXUIElementCopyAttributeValue(field,kAXSizeAttribute,&size)==kAXErrorSuccess&&size&&
+  CFGetTypeID(size)==AXValueGetTypeID()&&AXValueGetValue(size,kAXValueCGSizeType,&extent)&&
+  CGRectContainsPoint((CGRect){origin,extent},point);
+ if(pos)CFRelease(pos);
+ if(size)CFRelease(size);
+ return inside;
+}
+// A tab switch can restore a text field's focus without a tap on the field.
+static BOOL tappedFocusedInput(CGPoint point){
+ AXUIElementRef sys=AXUIElementCreateSystemWide();
+ if(!sys)return NO;
+ CFTypeRef focused=NULL;
+ AXUIElementRef hit=NULL;
+ BOOL result=NO;
+ if(AXUIElementCopyElementAtPosition(sys,point.x,point.y,&hit)==kAXErrorSuccess&&hit&&
+    AXUIElementCopyAttributeValue(sys,kAXFocusedUIElementAttribute,&focused)==kAXErrorSuccess&&focused&&
+    isAXTextInput((AXUIElementRef)focused)){
+  // Chromium can expose the address bar container instead of its editor.
+  CFTypeRef role=NULL;
+  if(AXUIElementCopyAttributeValue(hit,kAXRoleAttribute,&role)==kAXErrorSuccess&&role){
+   if(CFEqual(role,kAXGroupRole))result=fieldContainsPoint((AXUIElementRef)focused,point);
+   CFRelease(role);
+  }
+  // Text and placeholder children can be the hit target inside an editor.
+  for(int depth=0;!result&&hit&&depth<5;depth++){
+   if(CFEqual(hit,focused)){result=YES;break;}
+   CFTypeRef parent=NULL;
+   AXUIElementCopyAttributeValue(hit,kAXParentAttribute,&parent);
+   CFRelease(hit);
+   hit=(AXUIElementRef)parent;
+  }
+ }
+ if(hit)CFRelease(hit);
+ if(focused)CFRelease(focused);
+ CFRelease(sys);
+ return result;
+}
+-(BOOL)liveTablet{
+ CGDirectDisplayID tablet=[self.screen displayID];
+ return self.launched&&tablet&&CGDisplayIsActive(tablet)&&!CGDisplayIsBuiltin(tablet)
+  &&!CGDisplayIsInMirrorSet(tablet)&&TVClockUS()-self.lastSentUS<3000000;
+}
+-(void)restorePanel{
+ if(!self.hiddenPanel)return;
+ if(!CGDisplayIsActive(self.hiddenPanel)&&!panelEnabled(self.hiddenPanel,YES)){
+  self.label.stringValue=@"Could not restore the Mac display. Quit TabView to reset displays.";
+  return;
+ }
+ self.hiddenPanel=0;
+ self.panelButton.title=@"Turn off Mac display";
+}
+-(void)togglePanel:(id)sender{
+ if(self.hiddenPanel){[self restorePanel];return;}
+ if(![self liveTablet]||lidIsClosed())return;
+ CGDirectDisplayID ids[16];uint32_t count=0;
+ CGGetActiveDisplayList(16,ids,&count);
+ for(uint32_t i=0;i<count;i++){
+  if(!CGDisplayIsBuiltin(ids[i]))continue;
+  if(!panelEnabled(ids[i],NO))break;
+  self.hiddenPanel=ids[i];
+  self.panelButton.title=@"Turn on Mac display";
+  return;
+ }
+ self.label.stringValue=@"macOS could not switch off the built-in display.";
+}
 -(void)stop{
+ [self restorePanel];
+ self.panelButton.enabled=self.hiddenPanel!=0;
  [self.lidTimer invalidate];self.lidTimer=nil;self.lidClosed=NO;
+ self.tapCheckSeq++;self.inputFocused=NO;
  if(self.activity){[NSProcessInfo.processInfo endActivity:self.activity];self.activity=nil;}
  [self.drag cancel];self.touchClient=nil;
  self.key=nil;self.launched=NO;
@@ -270,22 +397,17 @@ static BOOL push(int fd,NSData *data){
  const char *p=data.bytes;size_t n=data.length;
  while(n){ssize_t r=send(fd,p,n,0);if(r<=0)return NO;p+=r;n-=r;}return YES;}
 // Four network-order words: action, normalised x and y, signed pixel scroll.
--(void)readTouch:(int)fd session:(NSString*)key client:(NSObject*)client{
- uint32_t words[4];size_t used=0;
- while(key==self.key&&client==self.touchClient){
-  ssize_t n=recv(fd,(char*)words+used,sizeof(words)-used,0);
-  if(n<0&&(errno==EINTR||errno==EAGAIN))continue;
-  if(n<=0)break;
-  used+=n;if(used<sizeof(words))continue;
-  used=0;
+-(void)handleTouch:(const uint32_t *)words session:(NSString*)key client:(NSObject*)client{
   uint32_t action=ntohl(words[0]),x=ntohl(words[1]),y=ntohl(words[2]);
   int32_t dy=(int32_t)ntohl(words[3]);
   BOOL keyEvent=(action==3||action==4);
   if(keyEvent){
-   if(y||dy||!self.lidClosed)continue;
-   if(action==3&&(x<32||x>0x10ffff||(x>=0xd800&&x<=0xdfff)))continue;
-   if(action==4&&(x<1||x>4))continue;
-  }else if(x>65535||y>65535||!(((action==1||(action>=5&&action<=7))&&dy==0)||(action==2&&dy>=-1340&&dy<=1340&&dy)))continue;
+   if(y||dy||!self.lidClosed)return;
+   if(action==3&&(x<32||x>0x10ffff||(x>=0xd800&&x<=0xdfff)))return;
+   if(action==4&&(x<1||x>4))return;
+  }else if(action>=9&&action<=11){
+   if(x>65535||y>65535||(action==10?(dy < -5000||dy>5000||!dy):dy!=0))return;
+  }else if(x>65535||y>65535||!(((action==1||(action>=5&&action<=7))&&dy==0)||((action==2||action==8)&&dy>=-1340&&dy<=1340&&dy)))return;
   dispatch_async(dispatch_get_main_queue(),^{
    if(self.key!=key||self.touchClient!=client||!self.screen||!AXIsProcessTrusted())return;
    CGDirectDisplayID display=[self.screen displayID];
@@ -311,22 +433,79 @@ static BOOL push(int fd,NSData *data){
    if(CGRectIsEmpty(r))return;
    CGPoint point=CGPointMake(r.origin.x+round(x*(r.size.width-1)/65535.0),
                              r.origin.y+round(y*(r.size.height-1)/65535.0));
-   if(action>=5){[self.drag handle:action point:point];return;}
+   if(action>=5&&action<=7){[self.drag handle:action point:point];return;}
    [self.drag cancel];
    CGEventRef move=CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,point,kCGMouseButtonLeft);
    if(!move)return;
    CGEventPost(kCGHIDEventTap,move);CFRelease(move);
+   if(action>=9&&action<=11){
+    // SkyLight gesture fields: magnify subtype, scale delta and NSEvent phase.
+    CGEventRef pinch=CGEventCreate(NULL);
+    if(!pinch)return;
+    CGEventSetType(pinch,29);
+    CGEventSetLocation(pinch,point);
+    CGEventSetIntegerValueField(pinch,110,8);
+    CGEventSetDoubleValueField(pinch,113,dy/10000.0);
+    // Field 132 uses HID phase bits. AppKit inserts Stationary before Changed.
+    enum { pinchBegan=1, pinchChanged=2, pinchEnded=4 };
+    CGEventSetIntegerValueField(pinch,132,action==9?pinchBegan:action==10?pinchChanged:pinchEnded);
+    CGEventPost(kCGHIDEventTap,pinch);
+    CFRelease(pinch);
+    return;
+   }
    if(action==1){
     CGEventRef down=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseDown,point,kCGMouseButtonLeft);
     CGEventRef up=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,point,kCGMouseButtonLeft);
     if(down&&up){CGEventPost(kCGHIDEventTap,down);CGEventPost(kCGHIDEventTap,up);}
     if(down)CFRelease(down);
     if(up)CFRelease(up);
+    if(self.lidClosed&&lidIsClosed()){
+     uint64_t checkSeq=++self.tapCheckSeq;
+     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(60*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{
+      if(self.key!=key||self.touchClient!=client||self.tapCheckSeq!=checkSeq||!self.lidClosed||!lidIsClosed()||!AXIsProcessTrusted())return;
+      BOOL show=tappedFocusedInput(point);
+      self.inputFocused=show&&!externalKeyboardPresent();
+      self.inputSeq++;
+      [self.frameReady lock];[self.frameReady signal];[self.frameReady unlock];
+      if(!show)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+       if(self.key!=key||self.touchClient!=client||self.tapCheckSeq!=checkSeq||!self.lidClosed||!lidIsClosed())return;
+       if(tappedFocusedInput(point)&&!externalKeyboardPresent()){
+        self.inputFocused=YES;
+        self.inputSeq++;
+       }
+      });
+     });
+    }
    }else{
-    CGEventRef wheel=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,dy);
+    CGEventRef wheel=action==8?CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,0,dy)
+                               :CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,dy);
     if(wheel){CGEventSetLocation(wheel,point);CGEventPost(kCGHIDEventTap,wheel);CFRelease(wheel);}
    }
   });
+}
+-(void)receiveTouch:(TVWiFi *)link session:(NSString*)key client:(NSObject*)client{
+ nw_connection_receive(link.conn,16,16,^(dispatch_data_t data,nw_content_context_t ctx,bool done,nw_error_t error){
+  if(self.key!=key||self.touchClient!=client)return;
+  if(!error&&data&&dispatch_data_get_size(data)==16){
+   uint32_t words[4];
+   [(NSData *)data getBytes:words length:sizeof(words)];
+   [self handleTouch:words session:key client:client];
+   if(!done){[self receiveTouch:link session:key client:client];return;}
+  }
+  dispatch_async(dispatch_get_main_queue(),^{
+   if(self.key==key&&self.touchClient==client)[self fail:@"Wi-Fi closed. Show the tablet again and click Find tablets."];
+  });
+ });
+}
+-(void)readTouch:(int)fd session:(NSString*)key client:(NSObject*)client{
+ uint32_t words[4];size_t used=0;
+ while(key==self.key&&client==self.touchClient){
+  ssize_t n=recv(fd,(char*)words+used,sizeof(words)-used,0);
+  if(n<0&&(errno==EINTR||errno==EAGAIN))continue;
+  if(n<=0)break;
+  used+=n;if(used<sizeof(words))continue;
+  used=0;
+  [self handleTouch:words session:key client:client];
  }
  dispatch_async(dispatch_get_main_queue(),^{
   if(self.touchClient==client){[self.drag cancel];self.touchClient=nil;}
@@ -363,6 +542,7 @@ static BOOL push(int fd,NSData *data){
   });
  }else if(input>=0)close(input);
  __block int sentLid=0;
+ __block uint64_t sentInputSeq=self.inputSeq;
  __block atomic_bool failed=false;
  id last=nil;
  while(self.key==k&&!atomic_load(&failed)){@autoreleasepool{
@@ -375,6 +555,8 @@ static BOOL push(int fd,NSData *data){
  if(self.key!=k)break;
  if(!pix||CVPixelBufferGetWidth((__bridge CVPixelBufferRef)pix)!=frameWidth||CVPixelBufferGetHeight((__bridge CVPixelBufferRef)pix)!=frameHeight){last=pix;continue;}
  last=pix;
+ if(wifi.failed)break;
+ if(wifi.waiting)continue;
  CMTime pts=CMClockGetTime(CMClockGetHostTimeClock());
  OSStatus e=VTCompressionSessionEncodeFrameWithOutputHandler(enc,(__bridge CVPixelBufferRef)pix,pts,kCMTimeInvalid,NULL,NULL,^(OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef b){
  @autoreleasepool{
@@ -394,10 +576,19 @@ static BOOL push(int fd,NSData *data){
  [packet increaseLengthBy:n]; CMBlockBufferCopyDataBytes(block,off,n,(char*)packet.mutableBytes+offset);off+=n;}
  // Write state changes between complete packets on the encoder output queue.
  int lid=self.lidClosed?1:0;
- if(!wifi&&lid!=sentLid){
+ if(lid!=sentLid){
   uint32_t control=htonl((uint32_t)(lid?-61:-62));
-  if(!push(fd,[NSData dataWithBytes:&control length:4])){atomic_store(&failed,true);return;}
+  NSData *state=[NSData dataWithBytes:&control length:4];
+  if(!(wifi?[wifi write:state]:push(fd,state))){atomic_store(&failed,true);return;}
   sentLid=lid;
+ }
+ uint64_t seq=self.inputSeq;
+ if(seq!=sentInputSeq){
+  BOOL show=self.inputFocused;
+  uint32_t control=htonl((uint32_t)(show?-63:-64));
+  NSData *state=[NSData dataWithBytes:&control length:4];
+  if(!(wifi?[wifi write:state]:push(fd,state))){atomic_store(&failed,true);return;}
+  sentInputSeq=seq;
  }
  uint32_t size=htonl(packet.length);
  if(wifi){
@@ -406,19 +597,31 @@ static BOOL push(int fd,NSData *data){
   [frame appendBytes:&size length:4];[frame appendBytes:&stamp length:8];[frame appendData:packet];
   if(![wifi write:frame]){atomic_store(&failed,true);return;}
  }else if(!push(fd,[NSData dataWithBytes:&size length:4])||!push(fd,packet)){atomic_store(&failed,true);return;}
- if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over %@  •  %lu × %lu  •  up to 60 FPS\n%@",wifi?@"Wi-Fi":@"USB",(unsigned long)frameWidth,(unsigned long)frameHeight,wifi?@"Video only. Click Stop to disconnect.":AXIsProcessTrusted()?@"Tap to click. Swipe vertically to scroll.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
- if(e)break;
+ self.lastSentUS=TVClockUS();
+ if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over %@  •  %lu × %lu  •  up to 60 FPS\n%@",wifi?@"Wi-Fi":@"USB",(unsigned long)frameWidth,(unsigned long)frameHeight,AXIsProcessTrusted()?@"Tap to click. Swipe to scroll. Pinch to zoom.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
+ if(e){NSLog(@"TabView encode error %d",(int)e);break;}
  }}
  if(!wifi)shutdown(fd,SHUT_RDWR);
  VTCompressionSessionInvalidate(enc);CFRelease(enc);
 }
 -(void)serveWidth:(NSUInteger)frameWidth height:(NSUInteger)frameHeight{
+ self.lidClosed=lidIsClosed();
+ self.lidTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){
+  self.lidClosed=lidIsClosed();
+  BOOL live=[self liveTablet];
+  if(self.hiddenPanel&&(!live||self.lidClosed||CGDisplayIsActive(self.hiddenPanel)))[self restorePanel];
+  self.panelButton.enabled=self.hiddenPanel||(!self.lidClosed&&live);
+  if(self.inputFocused&&(!self.lidClosed||externalKeyboardPresent())){
+   self.inputFocused=NO;
+   self.inputSeq++;
+  }
+ }];
  if(self.wifi){
   TVWiFi *link=self.wifi;NSString *k=self.key;
   self.activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled|NSActivityIdleSystemSleepDisabled reason:@"TabView Wi-Fi display"];
-  nw_connection_receive(link.conn,1,1,^(dispatch_data_t data,nw_content_context_t ctx,bool done,nw_error_t error){
-   if(self.key==k)[self fail:@"Wi-Fi closed. Show the tablet again and click Find tablets."];
-  });
+  NSObject *client=[NSObject new];
+  self.touchClient=client;
+  [self receiveTouch:link session:k client:client];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
    [self client:-1 session:k width:frameWidth height:frameHeight wifi:link];
    dispatch_async(dispatch_get_main_queue(),^{if(self.key==k)[self fail:@"Wi-Fi stream stopped. Find the tablet again."];});
@@ -433,10 +636,6 @@ static BOOL push(int fd,NSData *data){
  NSString *port=adb(@[@"-s",self.serial,@"reverse",@"tcp:0",[NSString stringWithFormat:@"tcp:%u",ntohs(a.sin_port)]]);
  if(port.intValue<=0){[self fail:@"USB link failed. Check cable and reconnect."];return;}
  self.activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled|NSActivityIdleSystemSleepDisabled reason:@"TabView USB display"];
- self.lidClosed=lidIsClosed();
- self.lidTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){
-  self.lidClosed=lidIsClosed();
- }];
  self.port=[@"tcp:" stringByAppendingString:port];
  dispatch_queue_t q=dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0);
  dispatch_async(q,^{while(k==self.key){int c=accept(fd,NULL,NULL);if(c<0)break;dispatch_async(q,^{[self client:c session:k width:frameWidth height:frameHeight wifi:nil];close(c);dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=NO;self.label.stringValue=@"Waiting for the tablet. Check the USB cable and open TabView.";}});});}});

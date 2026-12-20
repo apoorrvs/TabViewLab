@@ -14,7 +14,31 @@ public class Display extends Activity {
  SurfaceView screen; TextView label; volatile Socket active; volatile int generation; String key; int port; int videoWidth=1340,videoHeight=800; boolean resumed; Thread worker; String runningKey; int runningPort,runningWidth,runningHeight;
  final HandlerThread gestures=new HandlerThread("usb-touch");
  Handler sender;
- float downX,downY,lastY;
+ float downX,downY,lastX,lastY;
+ boolean horizontal;
+ float span,focusX,focusY;
+ boolean magnifying;
+ void pinch(MotionEvent e){
+  float distance=(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));
+  if(e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN){
+   gestureSocket=active;
+   span=distance;
+   focusX=(e.getX(0)+e.getX(1))/2;
+   focusY=(e.getY(0)+e.getY(1))/2;
+   return;
+  }
+  if(gestureSocket!=active||span<=0||distance<=0)return;
+  if(!magnifying){
+   if(Math.abs(distance-span)<slop)return;
+   magnifying=true;
+   sendGesture(screen,9,focusX,focusY,0);
+  }
+  int delta=Math.round(10000*(distance/span-1));
+  if(delta!=0){
+   sendGesture(screen,10,focusX,focusY,Math.max(-5000,Math.min(5000,delta)));
+   span=distance;
+  }
+ }
  boolean tracking,scrolling;
  static final int HOLD_MS=450;
  int slop;
@@ -44,12 +68,17 @@ public class Display extends Activity {
  void cancelGesture(){
   if(screen!=null)screen.removeCallbacks(beginDrag);
   if(dragging&&gestureSocket==active)sendGesture(screen,7,dragX,dragY,0);
-  tracking=scrolling=dragging=false;
+  if(magnifying&&gestureSocket==active)sendGesture(screen,11,focusX,focusY,0);
+  magnifying=false;span=0;tracking=scrolling=dragging=false;
   gestureSocket=null;
  }
  boolean touch(View v,MotionEvent e){
-  if(wireless)return true;
   int a=e.getActionMasked();
+  if(e.getPointerCount()==2&&label.getVisibility()!=View.VISIBLE&&active!=null&&
+     (a==MotionEvent.ACTION_POINTER_DOWN||a==MotionEvent.ACTION_MOVE)){
+   if(a==MotionEvent.ACTION_POINTER_DOWN)cancelGesture();
+   pinch(e);return true;
+  }
   if(e.getPointerCount()!=1||a==MotionEvent.ACTION_CANCEL||label.getVisibility()==View.VISIBLE){
    cancelGesture();return true;
   }
@@ -58,7 +87,7 @@ public class Display extends Activity {
    cancelGesture();
    keyboard.endComposition();
    gestureSocket=active;
-   downX=dragX=x;downY=dragY=lastY=y;tracking=true;
+   downX=dragX=lastX=x;downY=dragY=lastY=y;tracking=true;
    v.postDelayed(beginDrag,Math.max(0L,e.getDownTime()+HOLD_MS-SystemClock.uptimeMillis()));
   }else if(tracking&&(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_UP)){
    if(gestureSocket!=active){cancelGesture();return true;}
@@ -70,13 +99,17 @@ public class Display extends Activity {
    }
    if(!scrolling&&Math.hypot(x-downX,y-downY)>slop){
     v.removeCallbacks(beginDrag);
-    if(Math.abs(x-downX)>Math.abs(y-downY)){cancelGesture();return true;}
+    horizontal=Math.abs(x-downX)>Math.abs(y-downY);
     scrolling=true;
    }
-   if(scrolling){
+   if(scrolling&&horizontal){
+    int dx=Math.round((x-lastX)*videoWidth/Math.max(1,v.getWidth()));
+    if(dx!=0){sendGesture(v,8,downX,downY,dx);lastX=x;}
+   }else if(scrolling){
     int dy=Math.round((y-lastY)*videoHeight/Math.max(1,v.getHeight()));
     if(dy!=0){sendGesture(v,2,downX,downY,dy);lastY=y;}
    }else if(a==MotionEvent.ACTION_UP){
+    keyboard.tappedAt(y);
     sendGesture(v,1,x,y,0);
    }
    if(a==MotionEvent.ACTION_UP)cancelGesture();
@@ -203,6 +236,7 @@ public class Display extends Activity {
  volatile boolean wireless;
  void endWifi(){
   if(!wireless)return;
+  cancelGesture();keyboard.setClosed(false);
   wireless=false;generation++;active=null;
   label.setVisibility(View.VISIBLE);label.setText("Wi-Fi stopped");
   setup.setVisibility(View.VISIBLE);
@@ -278,15 +312,26 @@ public class Display extends Activity {
  }}catch(IllegalStateException e){draining.set(false);try{socket.close();}catch(IOException ignored){}}
  },"video-output");
  output.start();
+ // The Mac sends the header before VideoToolbox finishes cold startup.
+ // Do not reconnect repeatedly while it creates the first encoder.
+ int streamTimeout=socket.getSoTimeout();
+ boolean awaitingPacket=true;
+ socket.setSoTimeout(45000);
  byte[] bytes=new byte[3000000];
  while(g==generation&&draining.get()){int len=in.readInt();
- if(!wifi&&(len==-61||len==-62)){
+ if(len==-61||len==-62){
   boolean closed=len==-61;
   runOnUiThread(()->{if(g==generation&&active==socket)keyboard.setClosed(closed);});
   continue;
  }
+ if(len==-63||len==-64){
+  boolean show=len==-63;
+  runOnUiThread(()->{if(g==generation&&active==socket){if(show)keyboard.showInput();else keyboard.hideInput();}});
+  continue;
+ }
  long capture=wifi?in.readLong():0;
  if(len<=0||len>bytes.length)break;in.readFully(bytes,0,len);
+ if(awaitingPacket){socket.setSoTimeout(streamTimeout);awaitingPacket=false;}
  int slot=-1;
  long deadline=SystemClock.elapsedRealtime()+2000;
  while(slot<0&&g==generation&&draining.get()){

@@ -1,8 +1,12 @@
-# TabView 2.8
+# TabView
 
-Use a Galaxy Tab A9 as a second Mac display over USB. Tap to click, scroll with one finger and drag windows between screens.
+Use a Galaxy Tab A9 as a second Mac display over USB or Wi-Fi.
 
-## Download both apps
+**[TabView Discovery setup and controls](Discovery.md)** · The latest source build adds paired Wi-Fi streaming, horizontal scrolling, pinch-to-zoom and a switch for the Mac display. With the lid closed, tap a text field to open the tablet keyboard. A connected physical keyboard suppresses the pop-up.
+
+Run `bash preview.sh` with the [build tools](#build-from-source) installed. Use the matching Mac and Android apps from the folder it prints. Wi-Fi supports landscape. USB also supports portrait.
+
+## Download TabView 2.8 for USB
 
 | On your Mac | On your Galaxy Tab A9 |
 | :--- | :--- |
@@ -11,7 +15,7 @@ Use a Galaxy Tab A9 as a second Mac display over USB. Tap to click, scroll with 
 
 [All 2.8 downloads and checksums](https://github.com/apoorrvs/TabViewLab/releases/tag/v2.8) · Both installers are public. No GitHub account is required. The older TabViewLab ZIP and APK in the source tree belong to a different build.
 
-## Quick start
+## Quick start for the 2.8 downloads
 
 1. **Install on the Mac.** Open the DMG, drag TabView to Applications, eject the disk image and open TabView from Applications. The USB tool is included.
 2. **Allow video.** Click **Allow Screen Recording** and enable TabView in System Settings. Reopen it if prompted. For touch and typing, also select **Allow Accessibility**. This gives TabView broad control of your Mac. You can skip it for display-only use.

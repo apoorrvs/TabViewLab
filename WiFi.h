@@ -9,7 +9,7 @@ static int64_t TVClockUS(void){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
 @property(nonatomic,strong) nw_connection_t conn;
 @property(nonatomic,strong) dispatch_semaphore_t room;
 @property(nonatomic) int64_t offset;
-@property(atomic) BOOL failed;
+@property(atomic) BOOL failed,waiting;
 @end
 @implementation TVWiFi
 -(instancetype)init{
@@ -17,10 +17,18 @@ static int64_t TVClockUS(void){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
  return self;
 }
 -(BOOL)write:(NSData *)bytes{
- if(self.failed||dispatch_semaphore_wait(self.room,dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC)))return NO;
+ if(self.failed)return NO;
+ if(dispatch_semaphore_wait(self.room,DISPATCH_TIME_NOW)){
+  // Pause new encodes during packet loss. Keep the encoded reference frame.
+  self.waiting=YES;
+  long expired=dispatch_semaphore_wait(self.room,dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC));
+  self.waiting=NO;
+  if(expired){NSLog(@"TabView Wi-Fi send stalled for 6 seconds");self.failed=YES;return NO;}
+  if(self.failed){dispatch_semaphore_signal(self.room);return NO;}
+ }
  dispatch_data_t data=dispatch_data_create(bytes.bytes,bytes.length,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{(void)bytes;});
  nw_connection_send(self.conn,data,NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT,true,^(nw_error_t error){
-  if(error)self.failed=YES;
+  if(error&&!self.failed){NSLog(@"TabView Wi-Fi send error %d",nw_error_get_error_code(error));self.failed=YES;}
   dispatch_semaphore_signal(self.room);
  });
  return YES;

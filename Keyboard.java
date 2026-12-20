@@ -1,24 +1,26 @@
 package local.tabview.a9;
 
+import android.hardware.input.InputManager;
+import android.view.InputDevice;
 import android.text.InputType;
-import android.view.Gravity;
-import android.view.WindowInsets;
-import android.os.Build;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.*;
-import android.widget.Button;
+import android.os.Build;
 import android.widget.FrameLayout;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 
-// The button doubles as the IME target. No typed text is saved in a widget.
-final class Keyboard extends Button {
+// Invisible 1x1 IME target. No typed text is saved in a widget.
+final class Keyboard extends View implements InputManager.InputDeviceListener {
  private final Display host;
  private final InputMethodManager ime;
  private volatile boolean closed;
- private boolean opening;
+ private boolean opening,editing;
  private String composing="";
  private int editorGeneration;
 
@@ -51,37 +53,26 @@ final class Keyboard extends Button {
   super(host);
   this.host=host;
   ime=host.getSystemService(InputMethodManager.class);
-  setVisibility(GONE);
-  setText("Keyboard");
-  setAllCaps(false);
+  setAlpha(0f);
+  setClickable(false);
+  setLongClickable(false);
   setFocusableInTouchMode(false);
   setSaveEnabled(false);
   setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
-  int margin=Math.round(12*getResources().getDisplayMetrics().density);
-  FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
-  params.setMargins(margin,margin,margin,margin);
-  layout.addView(this,params);
+  layout.addView(this,new FrameLayout.LayoutParams(1,1));
   host.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
       |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   setOnApplyWindowInsetsListener((v,insets)->{
    if(Build.VERSION.SDK_INT>=30){
     boolean up=insets.isVisible(WindowInsets.Type.ime());
     if(up)opening=false;else composing="";
-    setText(up?"Hide keys":"Keyboard");
+    positionDesktop(up?insets.getInsets(WindowInsets.Type.ime()).bottom:0);
    }
    return insets;
   });
-  setOnClickListener(v->{
-   if(!closed)return;
-   if(visible()){dismiss();return;}
-   if(opening)return;
-   opening=true;
-   setFocusableInTouchMode(true);
-   requestFocus();
-   // Let Android finish switching the input target before asking for the IME.
-   post(show);
-  });
  }
+
+ @Override public boolean onTouchEvent(MotionEvent e){return false;}
 
  private boolean visible(){
   if(Build.VERSION.SDK_INT<30)return isFocused()&&ime.isActive(this);
@@ -89,9 +80,58 @@ final class Keyboard extends Button {
   return insets!=null&&insets.isVisible(WindowInsets.Type.ime());
  }
 
+ private float tapY,fieldY;
+ void tappedAt(float y){tapY=y;}
+
+ // Move the SurfaceView itself so Android keeps touch coordinates in desktop space.
+ private void positionDesktop(int bottom){
+  int height=host.screen.getHeight();
+  float gap=36*getResources().getDisplayMetrics().density;
+  float shift=closed&&bottom>0?Math.min(bottom,Math.max(0,fieldY+gap-(height-bottom))):0;
+  host.screen.setTranslationY(-Math.round(shift));
+ }
+
+ private boolean physicalKeyboard(){
+  for(int id:InputDevice.getDeviceIds()){
+   InputDevice d=InputDevice.getDevice(id);
+   if(d!=null&&!d.isVirtual()&&d.isExternal()&&d.isEnabled()
+       &&d.getKeyboardType()==InputDevice.KEYBOARD_TYPE_ALPHABETIC)return true;
+  }
+  return false;
+ }
+
+ @Override public void onInputDeviceAdded(int id){
+  if(closed&&physicalKeyboard())dismiss();
+ }
+ @Override public void onInputDeviceChanged(int id){onInputDeviceAdded(id);}
+ @Override public void onInputDeviceRemoved(int id){}
+
+ void showInput(){
+  if(!closed||physicalKeyboard())return;
+  fieldY=tapY;
+  if(Build.VERSION.SDK_INT>=30&&getRootWindowInsets()!=null)
+   positionDesktop(getRootWindowInsets().getInsets(WindowInsets.Type.ime()).bottom);
+  if(editing&&visible()&&isFocused())return;
+  editing=true;
+  if(opening)return;
+  opening=true;
+  setFocusable(true);
+  setFocusableInTouchMode(true);
+  requestFocus();
+  // Let Android finish switching the input target before asking for the IME.
+  post(show);
+ }
+
+ void hideInput(){
+  dismiss();
+ }
+
  private void showAfterFocus(){
   if(!closed||!opening)return;
   if(!isFocused())requestFocus();
+  // Android can keep the old connection after the same hidden editor regains
+  // focus. Replace it before showing Gboard, even if the keyboard is visible.
+  ime.restartInput(this);
   ime.showSoftInput(this,0);
   postDelayed(verify,600);
  }
@@ -107,21 +147,22 @@ final class Keyboard extends Button {
  }
 
  private void dismiss(){
-  composing="";editorGeneration++;
+  fieldY=0;positionDesktop(0);
+  editing=false;composing="";editorGeneration++;
   opening=false;
   removeCallbacks(show);
   removeCallbacks(verify);
-  setText("Keyboard");
   ime.hideSoftInputFromWindow(getWindowToken(),0);
+  setFocusable(false);
   clearFocus();
-  setFocusableInTouchMode(false);
  }
 
  void setClosed(boolean value){
   if(closed==value)return;
   closed=value;
-  if(!value)dismiss();
-  setVisibility(value?VISIBLE:GONE);
+  InputManager inputs=host.getSystemService(InputManager.class);
+  if(value)inputs.registerInputDeviceListener(this,null);
+  else{inputs.unregisterInputDeviceListener(this);dismiss();}
  }
 
  private void send(int action,int code){
@@ -146,10 +187,10 @@ final class Keyboard extends Button {
   }
  }
 
- @Override public boolean onCheckIsTextEditor(){return closed;}
+ @Override public boolean onCheckIsTextEditor(){return closed&&editing;}
 
  @Override public InputConnection onCreateInputConnection(EditorInfo info){
-  if(!closed)return null;
+  if(!closed||!editing)return null;
   info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
       |InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
   info.imeOptions=EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN
@@ -158,7 +199,7 @@ final class Keyboard extends Button {
   final int generation=++editorGeneration;
   composing="";
   return new BaseInputConnection(this,true){
-   private boolean current(){return generation==editorGeneration&&closed&&isFocused();}
+   private boolean current(){return generation==editorGeneration&&editing&&closed&&isFocused();}
    @Override public boolean setComposingText(CharSequence s,int position){
     if(!current())return false;
     replaceComposition(s,false);return true;
