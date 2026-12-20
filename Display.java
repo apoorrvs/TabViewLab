@@ -131,11 +131,12 @@ public class Display extends Activity {
  }
  void addSetup(FrameLayout layout){
   label=new LinearLayout(this);label.setOrientation(LinearLayout.VERTICAL);
-  label.setGravity(Gravity.CENTER);label.setBackgroundColor(0xff0b1422);
+  label.setGravity(Gravity.CENTER);
   layout.addView(label,-1,-1);
   message=new TextView(this);message.setGravity(Gravity.CENTER);
-  message.setTextSize(20);message.setTextColor(Color.WHITE);label.addView(message);
+  message.setTextSize(20);label.addView(message);
   setup=new Setup(this);discovery=setup.discovery;
+  label.setBackgroundColor(setup.surfaceColour());message.setTextColor(setup.textColour());
   back=setup.action(label,"Back to setup",true);
   back.getLayoutParams().width=LinearLayout.LayoutParams.WRAP_CONTENT;
   back.setOnClickListener(v->{

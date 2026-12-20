@@ -62,7 +62,7 @@ The Mac app uses private virtual display APIs. Compatibility can change with mac
 - USB test charts and centre taps passed on a Galaxy Tab A9 (1340 × 800) and Pixel 6a (2400 × 1080) in both orientations. Other devices may have different decoder limits. Mac display creation and encoding must also support the chosen size.
 
 - USB is selected at launch. Tap **Back to setup** during a USB connection attempt to stop retries and choose another connection.
-- Select **Wi-Fi**, then tap **Show on local network for 60 seconds**. The button shows the tablet name and time left. Tap it again to stop, or select **USB cable**. The countdown applies only while waiting for a Mac.
+- Select **Wi-Fi**, then tap **Show device for 60 seconds**. The button shows the tablet name and time left. Tap it again to stop, or select **USB cable**. The countdown applies only while waiting for a Mac.
 
 Install Xcode command line tools, JDK 21, Android SDK Platform 35, Build Tools 35.0.0 and Platform Tools. Set `ANDROID_HOME` if the SDK is outside `~/Library/Android/sdk`.
 

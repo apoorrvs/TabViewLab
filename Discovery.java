@@ -19,22 +19,22 @@ final class Discovery {
  Discovery(Display context,Setup setup,LinearLayout box){
   display=context;
   nsd=context.getSystemService(NsdManager.class);
-  button=setup.action(box,"Show on local network for 60 seconds",true);
+  button=setup.action(box,"Show device for 60 seconds",true);
   button.setOnClickListener(v->{if(current==null)start();else stop();});
-  Button identity=setup.action(box,"Show tablet identity",false);
+  Button identity=setup.action(box,"Show device ID",false);
   identity.setOnClickListener(v->{
    identity.setEnabled(false);
-   identity.setText("Checking tablet key…");
+   identity.setText("Checking device key…");
    new Thread(()->{
     try{
      String fingerprint=TabletIdentity.verifiedFingerprint();
      identity.post(()->{
-      identity.setText("Tablet ID   "+fingerprint+"  ");
+      identity.setText("Device ID   "+fingerprint+"  ");
       identity.setEnabled(true);
      });
     }catch(java.security.GeneralSecurityException|IOException|RuntimeException e){
      identity.post(()->{
-      identity.setText("Tablet key unavailable. Tap to retry");
+      identity.setText("Device key unavailable. Tap to retry");
       identity.setEnabled(true);
      });
     }
@@ -138,6 +138,6 @@ final class Discovery {
   display.endWifi();
   try{if(nsd!=null)nsd.unregisterService(old);}
   catch(IllegalArgumentException|IllegalStateException|SecurityException ignored){}
-  button.setText("Show on local network for 60 seconds");
+  button.setText("Show device for 60 seconds");
  }
 }
