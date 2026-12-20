@@ -14,14 +14,19 @@ mkdir -p "$app/Contents/Resources"
 cp "$tools/adb" "$app/Contents/MacOS/adb"
 cp "$tools/NOTICE.txt" "$app/Contents/Resources/Platform-Tools-NOTICE.txt"
 cp Info.plist "$app/Contents/"
+mkdir "$out/TabView.iconset"
+clang -fobjc-arc -framework Cocoa Icon.m -o "$out/draw-icon"
+"$out/draw-icon" "$out/TabView.iconset"
+iconutil -c icns "$out/TabView.iconset" -o "$app/Contents/Resources/TabView.icns"
 clang -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 -I "$root" -O2 -fobjc-arc -fmodules -framework Security -framework Network -framework IOKit -framework VideoToolbox -framework Cocoa -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework CoreGraphics main.m -o "$app/Contents/MacOS/TabView"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 cd "$out"
 jar="${ANDROID_JAR:-$sdk/platforms/android-35/android.jar}"
-javac --release 11 -cp "$jar" -d classes "$root/Pairing.java" "$root/PeerProof.java" "$root/TabletIdentity.java" "$root/Discovery.java" "$root/Display.java" "$root/Keyboard.java"
+javac --release 11 -cp "$jar" -d classes "$root/Pairing.java" "$root/PeerProof.java" "$root/TabletIdentity.java" "$root/Discovery.java" "$root/Adaptive.java" "$root/Resolution.java" "$root/Setup.java" "$root/Display.java" "$root/Keyboard.java"
 d8 --min-api 29 --lib "$jar" --output dex classes/local/tabview/a9/*.class
-aapt2 link -I "$jar" --manifest "$root/AndroidManifest.xml" -o raw.apk
+aapt2 compile --dir "$root/res" -o resources.zip
+aapt2 link -I "$jar" --manifest "$root/AndroidManifest.xml" -o raw.apk resources.zip
 (cd dex && zip -q ../raw.apk classes.dex)
 zipalign -f 4 raw.apk aligned.apk
 key="${TABVIEW_KEY:-$HOME/.tabview/usb.p12}"

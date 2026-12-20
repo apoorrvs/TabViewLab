@@ -2,6 +2,8 @@
 
 Use a Galaxy Tab A9 as a second Mac display over USB or Wi-Fi. Tap, scroll, drag windows and pinch to zoom in supported apps.
 
+The [Adaptive preview](#build-from-source) adds automatic sizing, a new Mac interface and matching icons. It installs separately as **TabView Adaptive**. The downloads below are the stable 3.0 release.
+
 ## Download both apps
 
 | Mac | Galaxy Tab A9 |
@@ -11,7 +13,7 @@ Use a Galaxy Tab A9 as a second Mac display over USB or Wi-Fi. Tap, scroll, drag
 
 [Release notes](https://github.com/apoorrvs/TabViewLab/releases/tag/v3.0) · [SHA-256 checksums](https://github.com/apoorrvs/TabViewLab/releases/download/v3.0/SHA256SUMS.txt) · [Previous USB release](https://github.com/apoorrvs/TabViewLab/releases/tag/v2.8)
 
-**Upgrading from 2.8?** Update both apps together. The TabView Discovery preview has separate permissions and pairing. If you used the preview, pair again in TabView 3.0. The older TabViewLab files in the source tree are obsolete.
+**Upgrading from 2.8?** Update both apps together. The TabView Discovery preview has separate permissions and pairing. If you used the preview, pair again in TabView 3.0.
 
 ## Quick start
 
@@ -51,6 +53,16 @@ Landscape targets 60 FPS at 1340 × 800. Portrait uses 640 × 1072. The earlier 
 The Mac app uses private virtual display APIs. Compatibility can change with macOS. The stream carries video without audio.
 
 ## Build from source
+
+**Adaptive preview.** Run `bash preview.sh adaptive` with the tools below. Install the matching TabView Adaptive app and APK together. They use separate app IDs, Mac permissions and Wi-Fi pairing. The 3.0 downloads above still use fixed sizes.
+
+- In the Mac sidebar, choose **Permissions** (⌘,) to enable Screen Recording. Accessibility is optional for touch and typing. Use **USB cable** (⌘1) and **Start Display**, or **Wi-Fi** (⌘2), **Find Devices** and **Connect**. **Pair Only** saves the device without starting a stream. **Pairing** (⌘3) shows trust settings. **Quick guide** explains gestures and closed-lid use.
+- Each connection reads the active Android display size and checks H.264 decoder support. The preview favours the largest hardware mode that reports 60 fps support. It falls back to other hardware modes and then software decoding. Each side must be even and between 240 and 4096 pixels, with a total limit of 4096 × 2160 pixels.
+- USB supports landscape and portrait. Wi-Fi supports landscape. Reconnect after changing the Android resolution. The video stays centred without stretching if the window changes size.
+- USB test charts and centre taps passed on a Galaxy Tab A9 (1340 × 800) and Pixel 6a (2400 × 1080) in both orientations. Other devices may have different decoder limits. Mac display creation and encoding must also support the chosen size.
+
+- USB is selected at launch. Tap **Back to setup** during a USB connection attempt to stop retries and choose another connection.
+- Select **Wi-Fi**, then tap **Show on local network for 60 seconds**. The button shows the tablet name and time left. Tap it again to stop, or select **USB cable**. The countdown applies only while waiting for a Mac.
 
 Install Xcode command line tools, JDK 21, Android SDK Platform 35, Build Tools 35.0.0 and Platform Tools. Set `ANDROID_HOME` if the SDK is outside `~/Library/Android/sdk`.
 

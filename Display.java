@@ -11,7 +11,7 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 public class Display extends Activity {
- SurfaceView screen; TextView label; volatile Socket active; volatile int generation; String key; int port; int videoWidth=1340,videoHeight=800; boolean resumed; Thread worker; String runningKey; int runningPort,runningWidth,runningHeight;
+ SurfaceView screen; LinearLayout label; TextView message; Button back; volatile Socket active; volatile int generation; String key; int port; int videoWidth=1340,videoHeight=800; boolean resumed,portrait; Thread worker; String runningKey; int runningPort,runningWidth,runningHeight;
  final HandlerThread gestures=new HandlerThread("usb-touch");
  Handler sender;
  float downX,downY,lastX,lastY;
@@ -117,8 +117,7 @@ public class Display extends Activity {
   return true;
  }
  Discovery discovery;
- ScrollView setup;
- TextView usb;
+ Setup setup;
  boolean debugging(){
   try{return android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.ADB_ENABLED,0)==1;}
   catch(SecurityException e){return false;}
@@ -130,41 +129,46 @@ public class Display extends Activity {
    catch(RuntimeException unavailable){Toast.makeText(this,"Open Settings manually.",Toast.LENGTH_LONG).show();}
   }
  }
- TextView line(LinearLayout box,String text,int size,int colour){
-  TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(colour);
-  v.setPadding(0,0,0,(int)(10*getResources().getDisplayMetrics().density));box.addView(v);return v;
- }
  void addSetup(FrameLayout layout){
-  setup=new ScrollView(this);setup.setBackgroundColor(0xff0c1524);
-  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
-  int pad=(int)(32*getResources().getDisplayMetrics().density);
-  box.setPadding(pad*2,pad,pad*2,pad);setup.addView(box);
-  line(box,"TabView   /   USB setup",26,Color.WHITE);
-  discovery=new Discovery(this,box);
-  usb=line(box,"",18,0xff78e3cb);
-  line(box,"1. If Developer options is missing, open Settings > About tablet > Software information. Tap Build number seven times. Return to Settings > Developer options and turn on USB debugging.",16,0xffdae5f6);
-  Button b=new Button(this);b.setText("Open Developer options");b.setAllCaps(false);
-  b.setOnClickListener(v->openSettings(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));box.addView(b);
-  line(box,"2. Connect a USB data cable. Click Start in TabView on your Mac. Approve the USB debugging prompt only for a Mac you trust. Then click Start again if needed.",16,0xffdae5f6);
-  line(box,"Touch control needs Accessibility on the Mac only. Turn off USB debugging when you finish.",15,0xffa9bdd4);
+  label=new LinearLayout(this);label.setOrientation(LinearLayout.VERTICAL);
+  label.setGravity(Gravity.CENTER);label.setBackgroundColor(0xff0b1422);
+  layout.addView(label,-1,-1);
+  message=new TextView(this);message.setGravity(Gravity.CENTER);
+  message.setTextSize(20);message.setTextColor(Color.WHITE);label.addView(message);
+  setup=new Setup(this);discovery=setup.discovery;
+  back=setup.action(label,"Back to setup",true);
+  back.getLayoutParams().width=LinearLayout.LayoutParams.WRAP_CONTENT;
+  back.setOnClickListener(v->{
+   if(key==null||wireless||label.getVisibility()!=View.VISIBLE)return;
+   stop();key=null;port=0;
+   setIntent(new android.content.Intent(this,Display.class));
+   updatePortraitSensor();
+   setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+   refreshSetup();
+  });
   layout.addView(setup,-1,-1);
  }
  void refreshSetup(){
   if(key!=null)discovery.stop();
   setup.setVisibility(key==null?View.VISIBLE:View.GONE);
-  if(key==null)usb.setText(debugging()?"USB debugging is on. Connect your Mac.":"Check USB debugging in Developer options.");
+  if(key==null)setup.refresh(debugging());
  }
  Keyboard keyboard;
  OrientationEventListener portraitSensor;
  void updatePortraitSensor(){
-  if(resumed&&key!=null&&videoWidth<videoHeight)portraitSensor.enable();
+  if(resumed&&key!=null&&portrait)portraitSensor.enable();
   else portraitSensor.disable();
  }
  public void onCreate(Bundle b){super.onCreate(b);
  portraitSensor=new OrientationEventListener(this,android.hardware.SensorManager.SENSOR_DELAY_UI){
   public void onOrientationChanged(int angle){
-   if(!resumed||key==null||videoWidth>=videoHeight||angle==ORIENTATION_UNKNOWN)return;
-   // The Tab A9 is naturally portrait. Keep the last direction while held sideways.
+   if(!resumed||key==null||!portrait||angle==ORIENTATION_UNKNOWN)return;
+   // Sensor angles are relative to the panel's natural orientation.
+   android.view.Display panel=getWindowManager().getDefaultDisplay();
+   int rotation=panel.getRotation();
+   Point size=new Point();panel.getRealSize(size);
+   if((size.x>size.y)!=(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270))
+    angle=(angle+270)%360;
    int target;
    if(angle<=40||angle>=320)target=ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
    else if(angle>=140&&angle<=220)target=ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
@@ -174,11 +178,17 @@ public class Display extends Activity {
  };
  FrameLayout layout=new FrameLayout(this);layout.setBackgroundColor(Color.BLACK);
  gestures.start();sender=new Handler(gestures.getLooper());slop=ViewConfiguration.get(this).getScaledTouchSlop();
- screen=new SurfaceView(this);screen.setOnTouchListener(this::touch);layout.addView(screen,-1,-1);
+ // Centre the video view itself so touch, pinch and drag coordinates exclude bars.
+ screen=new SurfaceView(this){
+  @Override protected void onMeasure(int widthSpec,int heightSpec){
+   int w=MeasureSpec.getSize(widthSpec),h=MeasureSpec.getSize(heightSpec);
+   double scale=Math.min((double)w/videoWidth,(double)h/videoHeight);
+   setMeasuredDimension((int)Math.round(videoWidth*scale),(int)Math.round(videoHeight*scale));
+  }
+ };
+ screen.setOnTouchListener(this::touch);
+ layout.addView(screen,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
  keyboard=new Keyboard(this,layout);
- label=new TextView(this);label.setGravity(Gravity.CENTER);label.setTextSize(20);label.setTextColor(Color.WHITE);
- label.setBackgroundColor(0xff0c1524);layout.addView(label,-1,-1);
- label.setText("Connect your Mac by USB and click Start in TabView.");
  setContentView(layout); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  addSetup(layout);read(getIntent());refreshSetup();
  screen.getHolder().addCallback(new SurfaceHolder.Callback(){
@@ -188,9 +198,11 @@ public class Display extends Activity {
  });}
  void read(android.content.Intent i){String s=i.getStringExtra("session");int p=i.getIntExtra("port",0);
  int width=i.getIntExtra("width",1340),height=i.getIntExtra("height",800);
- if(!((width==1340&&height==800)||(width==640&&height==1072))){key=null;port=0;return;}
+ if(!Adaptive.valid(width,height)){key=null;port=0;return;}
  if(p>1024&&p<65536&&s!=null&&s.matches("[a-fA-F0-9-]{36}")){key=s;port=p;videoWidth=width;videoHeight=height;
- if(width>height)setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+ portrait=width==height?i.getBooleanExtra("portrait",false):width<height;
+ screen.requestLayout();
+ if(!portrait)setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
  else if(getRequestedOrientation()!=ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT)
   setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
  }else{key=null;port=0;}}
@@ -207,12 +219,11 @@ public class Display extends Activity {
  synchronized void stop(){keyboard.setClosed(false);cancelGesture();generation++;try{if(active!=null)active.close();}catch(Exception e){}active=null;worker=null;runningKey=null;}
  void start(){if(!resumed)return;
  if(key==null||!screen.getHolder().getSurface().isValid())return;
- Rect r=screen.getHolder().getSurfaceFrame();
- if((r.width()>r.height())!=(videoWidth>videoHeight)){stop();return;}
+ // Surface measurement also handles square panels and fixed-orientation windows.
  synchronized(this){
  if(worker!=null&&worker.isAlive()&&key.equals(runningKey)&&port==runningPort&&videoWidth==runningWidth&&videoHeight==runningHeight)return;
  stop();int g=generation,p=port,w=videoWidth,h=videoHeight;String k=key;
- label.setVisibility(View.VISIBLE);label.setText("Connecting to TabView…");
+ label.setVisibility(View.VISIBLE);message.setText("Connecting to TabView…");back.setVisibility(View.VISIBLE);
  runningKey=k;runningPort=p;runningWidth=w;runningHeight=h;
  worker=new Thread(()->stream(g,p,k,w,h),"tabview-stream");worker.start();}}
  void stream(int g,int p,String k,int w,int h){
@@ -230,7 +241,7 @@ public class Display extends Activity {
   synchronized(this){if(g==generation)active=null;}
  }
   if(g!=generation)return;
- runOnUiThread(()->{if(g==generation&&active==null){cancelGesture();keyboard.setClosed(false);label.setText("TabView   /   USB\n\nReconnecting… Check the cable and the Mac app.");label.setVisibility(0);}});
+ runOnUiThread(()->{if(g==generation&&active==null){cancelGesture();keyboard.setClosed(false);message.setText("Reconnecting by USB…\nCheck the cable and the Mac app.");label.setVisibility(0);}});
  SystemClock.sleep(retryMs);retryMs=Math.min(2000,retryMs*2);
  }}
  volatile boolean wireless;
@@ -238,14 +249,23 @@ public class Display extends Activity {
   if(!wireless)return;
   cancelGesture();keyboard.setClosed(false);
   wireless=false;generation++;active=null;
-  label.setVisibility(View.VISIBLE);label.setText("Wi-Fi stopped");
+  label.setVisibility(View.VISIBLE);message.setText("Wi-Fi stopped");
   setup.setVisibility(View.VISIBLE);
  }
  void wifiVideo(Socket peer,java.util.function.BooleanSupplier onReady)throws Exception{
   DataInputStream in=new DataInputStream(new BufferedInputStream(peer.getInputStream(),65536));
   DataOutputStream out=new DataOutputStream(peer.getOutputStream());
+  int probe=in.readUnsignedByte();
+  final int w,h;
+  if(probe==0x55){
+   int[] size=Adaptive.size(this,false);
+   if(size==null)throw new IOException("Unsupported display size");
+   w=size[0];h=size[1];
+   out.writeInt(w);out.writeInt(h);out.flush();
+   probe=in.readUnsignedByte();
+  }else{w=1340;h=800;}
   for(int i=0;i<10;i++){
-   if(in.readUnsignedByte()!=0x54)throw new IOException("Invalid clock probe");
+   if((i==0?probe:in.readUnsignedByte())!=0x54)throw new IOException("Invalid clock probe");
    out.writeLong(System.nanoTime()/1000);out.flush();
   }
   int g=generation;
@@ -253,19 +273,21 @@ public class Display extends Activity {
   runOnUiThread(()->{
    try{
     if(!resumed||key!=null||g!=generation||peer.isClosed()||!onReady.getAsBoolean())return;
+    // A previous USB session may have left portrait scroll scaling in place.
+    videoWidth=w;videoHeight=h;screen.requestLayout();
     wireless=true;active=peer;
-    label.setVisibility(View.VISIBLE);label.setText("Starting Wi-Fi video…");
+    label.setVisibility(View.VISIBLE);message.setText("Starting Wi-Fi video…");back.setVisibility(View.GONE);
 
    }finally{ready.countDown();}
   });
   if(!ready.await(3,java.util.concurrent.TimeUnit.SECONDS)||active!=peer)return;
-  decode(peer,in,g,1340,800,true,null);
+  decode(peer,in,g,w,h,true,null);
  }
  void decode(Socket socket,DataInputStream in,int g,int w,int h,boolean wifi,boolean[] received)throws Exception{
  int first=in.readInt();if(g!=generation)return;
  if(first!=-60)throw new IOException("Unsupported stream format");
  Surface surface=screen.getHolder().getSurface();if(!surface.isValid())throw new IOException();
- MediaCodec codec=MediaCodec.createDecoderByType("video/avc");
+ MediaCodec codec=Adaptive.decoder(w,h);
  try{
  MediaFormat fmt=MediaFormat.createVideoFormat("video/avc",w,h);
  fmt.setInteger(MediaFormat.KEY_FRAME_RATE,60);fmt.setInteger(MediaFormat.KEY_OPERATING_RATE,w==1340&&h==800?120:60);fmt.setInteger(MediaFormat.KEY_PRIORITY,0);
@@ -317,7 +339,8 @@ public class Display extends Activity {
  int streamTimeout=socket.getSoTimeout();
  boolean awaitingPacket=true;
  socket.setSoTimeout(45000);
- byte[] bytes=new byte[3000000];
+ final int maxPacket=Math.max(3000000,w*h*3/2);
+ byte[] bytes=new byte[256*1024];
  while(g==generation&&draining.get()){int len=in.readInt();
  if(len==-61||len==-62){
   boolean closed=len==-61;
@@ -330,7 +353,9 @@ public class Display extends Activity {
   continue;
  }
  long capture=wifi?in.readLong():0;
- if(len<=0||len>bytes.length)break;in.readFully(bytes,0,len);
+ if(len<=0||len>maxPacket)break;
+ if(len>bytes.length)bytes=new byte[Math.min(maxPacket,Math.max(len,2*bytes.length))];
+ in.readFully(bytes,0,len);
  if(awaitingPacket){socket.setSoTimeout(streamTimeout);awaitingPacket=false;}
  int slot=-1;
  long deadline=SystemClock.elapsedRealtime()+2000;

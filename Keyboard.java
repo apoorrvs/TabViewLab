@@ -85,7 +85,7 @@ final class Keyboard extends View implements InputManager.InputDeviceListener {
 
  // Move the SurfaceView itself so Android keeps touch coordinates in desktop space.
  private void positionDesktop(int bottom){
-  int height=host.screen.getHeight();
+  int height=((View)host.screen.getParent()).getHeight()-host.screen.getTop();
   float gap=36*getResources().getDisplayMetrics().density;
   float shift=closed&&bottom>0?Math.min(bottom,Math.max(0,fieldY+gap-(height-bottom))):0;
   host.screen.setTranslationY(-Math.round(shift));

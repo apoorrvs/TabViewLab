@@ -6,6 +6,8 @@
 @property(nonatomic,strong) nw_connection_t conn;
 @property(nonatomic,copy) void (^video)(TVWiFi *);
 @property(nonatomic) int64_t bestRTT,offset;
+@property(nonatomic) BOOL adaptive;
+@property(nonatomic) NSUInteger frameWidth,frameHeight;
 @property(nonatomic,weak) NSWindow *window;
 @property(nonatomic,strong) NSAlert *alert;
 @property(nonatomic,copy) void (^finish)(NSString *);
@@ -40,6 +42,7 @@
 -(void)probe:(int)left{
  if(left==0){
   TVWiFi *link=[TVWiFi new];link.conn=self.conn;link.offset=self.offset;
+  link.frameWidth=self.frameWidth;link.frameHeight=self.frameHeight;
   self.conn=nil;
   NSLog(@"TabView Wi-Fi minimum clock round trip %lld us",self.bestRTT);
   self.finish(@"Wi-Fi authenticated");
@@ -60,12 +63,25 @@
   }];
  }];
 }
+// Bonjour advertises protocol support only. Read actual dimensions over paired TLS.
+-(void)requestSize{
+ if(!self.adaptive){[self probe:10];return;}
+ [self send:[NSData dataWithBytes:"U" length:1] then:^{
+  [self read:8 then:^(NSData *data){
+   uint32_t size[2];[data getBytes:size length:sizeof(size)];
+   NSUInteger w=CFSwapInt32BigToHost(size[0]),h=CFSwapInt32BigToHost(size[1]);
+   if(w<h||!TVValidSize(w,h)){[self end:@"Invalid display size"];return;}
+   self.frameWidth=w;self.frameHeight=h;
+   [self probe:10];
+  }];
+ }];
+}
 -(void)confirm{
  [self send:[NSData dataWithBytes:(self.video?"\5":"\2") length:1] then:^{
   [self read:1 then:^(NSData *ack){
    if(*(const uint8_t *)ack.bytes!=3){[self end:@"Verification failed"];return;}
    [NSUserDefaults.standardUserDefaults setObject:self.tablet forKey:@"tabletPin"];
-   if(self.video){[self probe:10];return;}
+   if(self.video){[self requestSize];return;}
    [self end:self.pin?@"Tablet verified":@"Tablet paired"];
   }];
  }];

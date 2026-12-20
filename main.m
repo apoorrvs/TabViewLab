@@ -21,8 +21,8 @@
 static id virtualScreen(NSUInteger frameWidth,NSUInteger frameHeight){
  id desc=[NSClassFromString(@"CGVirtualDisplayDescriptor") new];
  [desc setQueue:dispatch_get_main_queue()];
- [desc setSizeInMillimeters:(frameWidth>frameHeight?CGSizeMake(190,113):CGSizeMake(113,190))];
- [desc setValuesForKeysWithDictionary:@{@"name":@"TabView USB",@"vendorID":@1234,@"productID":@115,@"serialNum":@815,@"maxPixelsWide":@1340,@"maxPixelsHigh":@1340}];
+ [desc setSizeInMillimeters:CGSizeMake(frameWidth*25.4/180.0,frameHeight*25.4/180.0)];
+ [desc setValuesForKeysWithDictionary:@{@"name":@"TabView USB",@"vendorID":@1234,@"productID":@115,@"serialNum":@815,@"maxPixelsWide":@(frameWidth),@"maxPixelsHigh":@(frameHeight)}];
  id d=[[NSClassFromString(@"CGVirtualDisplay") alloc]initWithDescriptor:desc];
  id s=[NSClassFromString(@"CGVirtualDisplaySettings") new];
  id m=[[NSClassFromString(@"CGVirtualDisplayMode") alloc]initWithWidth:frameWidth height:frameHeight refreshRate:60.0];
@@ -39,6 +39,20 @@ static NSString *adb(NSArray *args){
  NSData *data=p.fileHandleForReading.readDataToEndOfFile;[t waitUntilExit];
  if(t.terminationStatus)return @"";
  return [[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding]stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+// Only trust the final response from the explicit receiver, never the echoed command.
+static BOOL TVReadSize(NSString *reply,BOOL portrait,NSUInteger *width,NSUInteger *height){
+ reply=[reply componentsSeparatedByString:@"\n"].lastObject;
+ NSRegularExpression *format=[NSRegularExpression regularExpressionWithPattern:
+  @"^Broadcast completed: result=0, data=\"([0-9]{3,4})x([0-9]{3,4})\"(?:, extras: .*)?$"
+  options:0 error:NULL];
+ NSTextCheckingResult *match=[format firstMatchInString:reply options:0 range:NSMakeRange(0,reply.length)];
+ if(!match)return NO;
+ NSUInteger w=[reply substringWithRange:[match rangeAtIndex:1]].integerValue;
+ NSUInteger h=[reply substringWithRange:[match rangeAtIndex:2]].integerValue;
+ if(!TVValidSize(w,h)||(portrait?w>h:w<h))return NO;
+ *width=w;*height=h;
+ return YES;
 }
 @interface Controller:NSObject<NSApplicationDelegate,SCStreamOutput,SCStreamDelegate>
 @property NSWindow *win;
@@ -70,97 +84,42 @@ static NSString *adb(NSArray *args){
 @property CGDirectDisplayID hiddenPanel;
 @property(atomic) int64_t lastSentUS;
 @end
+#import "MacUI.h"
 @implementation Controller
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
  self.drag=[TVDrag new];
  self.frameReady=[NSCondition new];
  self.sock=-1;
- self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,460,446) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+ self.win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,756,536)
+  styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskFullSizeContentView
+  backing:NSBackingStoreBuffered defer:NO];
  self.win.title=@"TabView"; self.win.releasedWhenClosed=NO;
- NSTextField *title=[NSTextField labelWithString:@"Galaxy Tab A9   /   USB + Wi-Fi"];
- title.font=[NSFont boldSystemFontOfSize:21];title.frame=NSMakeRect(24,344,410,34);
- [self.win.contentView addSubview:title];
- self.label=[NSTextField wrappingLabelWithString:@"Click Start for USB. For landscape video over Wi-Fi, show the tablet on your network, click Find tablets, then Wi-Fi."];
- self.label.frame=NSMakeRect(24,104,410,74);self.label.font=[NSFont systemFontOfSize:14];[self.win.contentView addSubview:self.label];
- self.orientation=[NSSegmentedControl segmentedControlWithLabels:@[@"Landscape",@"Portrait"] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:NULL];
- self.orientation.selectedSegment=0;self.orientation.frame=NSMakeRect(24,62,230,30);
- self.orientation.accessibilityLabel=@"Display orientation";
- [self.win.contentView addSubview:self.orientation];
- self.button=[NSButton buttonWithTitle:@"Start" target:self action:@selector(start:)];
- self.button.frame=NSMakeRect(296,18,140,35);self.button.keyEquivalent=@"\r";[self.win.contentView addSubview:self.button];
- NSTextField *note=[NSTextField wrappingLabelWithString:@"Screen Recording sends the second display. Accessibility lets tablet gestures and typing control your Mac. It is optional."];
- note.frame=NSMakeRect(24,284,412,55);note.font=[NSFont systemFontOfSize:13];[self.win.contentView addSubview:note];
- self.videoButton=[NSButton buttonWithTitle:@"Allow Screen Recording" target:self action:@selector(video:)];
- self.touchButton=[NSButton buttonWithTitle:@"Allow Accessibility" target:self action:@selector(touchAccess:)];
- self.videoButton.frame=NSMakeRect(20,236,215,38);self.touchButton.frame=NSMakeRect(235,236,202,38);
- [self.win.contentView addSubview:self.videoButton];[self.win.contentView addSubview:self.touchButton];
- NSButton *identity=[NSButton buttonWithTitle:@"Show Mac identity" target:self action:@selector(showIdentity:)];
- identity.frame=NSMakeRect(19,18,175,35);[self.win.contentView addSubview:identity];
- self.discovery=[TVDiscovery new];
- self.discovery.button=[NSButton buttonWithTitle:@"Find tablets" target:self.discovery action:@selector(toggle:)];
- self.discovery.window=self.win;
- self.discovery.wifiButton=[NSButton buttonWithTitle:@"Wi-Fi" target:self.discovery action:@selector(pair:)];
- self.discovery.wifiButton.frame=NSMakeRect(195,18,94,35);
- self.discovery.wifiButton.enabled=NO;
- [self.win.contentView addSubview:self.discovery.wifiButton];
+ self.discovery=[TVDiscovery new];self.discovery.window=self.win;
  __weak Controller *owner=self;
+ self.discovery.changed=^{[owner updateWirelessActions];};
+ self.discovery.needsVideo=^{[owner video:nil];};
  self.discovery.video=^(TVWiFi *link){
   Controller *c=owner;
-  if(!c||c.screen){[link close];return;}
-  c.wifi=link;[c start:c.discovery.wifiButton];
+  if(!c||c.screen||c.transport!=TVWireless){[link close];return;}
+  c.wifi=link;[c choosePage:c.sections[TVWireless]];[c start:c.discovery.wifiButton];
  };
- self.discovery.pairButton=[NSButton buttonWithTitle:@"Pair" target:self.discovery action:@selector(pair:)];
- self.discovery.pairButton.enabled=NO;
- self.discovery.pairButton.frame=NSMakeRect(352,189,92,35);
- [self.win.contentView addSubview:self.discovery.pairButton];
- NSButton *forget=[NSButton buttonWithTitle:@"Forget tablet" target:self.discovery action:@selector(forget:)];
- self.forgetButton=forget;forget.frame=NSMakeRect(252,62,185,30);[self.win.contentView addSubview:forget];
- self.discovery.button.frame=NSMakeRect(19,189,136,35);
- self.discovery.status=[NSTextField labelWithString:@"Discovery off"];
- self.discovery.status.font=[NSFont systemFontOfSize:12];
- self.discovery.status.frame=NSMakeRect(154,194,195,22);
- self.discovery.status.alignment=NSTextAlignmentRight;
- [self.win.contentView addSubview:self.discovery.button];
- [self.win.contentView addSubview:self.discovery.status];
- for(NSView *view in self.win.contentView.subviews)
-  [view setFrameOrigin:NSMakePoint(view.frame.origin.x,view.frame.origin.y+44)];
- self.panelButton=[NSButton buttonWithTitle:@"Turn off Mac display" target:self action:@selector(togglePanel:)];
- self.panelButton.enabled=NO;
- self.panelButton.frame=NSMakeRect(19,18,417,35);
- self.panelButton.toolTip=@"Keep the keyboard and trackpad active. The Mac display returns when streaming stops.";
- [self.win.contentView addSubview:self.panelButton];
+ [self buildWindow];
+ [self refreshPermissions];[self showHint];[self choosePage:self.sections[TVUSB]];
  [self.win center];[self.win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
- [self refreshPermissions];
- if(!CGPreflightScreenCaptureAccess()||!AXIsProcessTrusted()){
-  NSAlert *intro=[NSAlert new];intro.messageText=@"Set up TabView";
-  intro.informativeText=@"Allow Screen Recording to show the desktop. For touch and typing, also allow Accessibility. You can change either permission in this window. Reopen TabView if macOS asks.";
-  if(!CGPreflightScreenCaptureAccess())[intro addButtonWithTitle:@"Allow Screen Recording"];
-  if(!AXIsProcessTrusted())[intro addButtonWithTitle:@"Set up touch"];
-  [intro addButtonWithTitle:@"Later"];
-  [intro beginSheetModalForWindow:self.win completionHandler:^(NSModalResponse result){
-   NSInteger i=result-NSAlertFirstButtonReturn;
-   if(i<0||i>=intro.buttons.count)return;
-   NSString *choice=intro.buttons[i].title;
-   if([choice isEqual:@"Allow Screen Recording"])[self video:nil];
-   if([choice isEqual:@"Set up touch"])[self touchAccess:nil];
-  }];
- }
 }
 -(void)applicationDidBecomeActive:(NSNotification*)n{if(self.videoButton)[self refreshPermissions];}
 -(void)refreshPermissions{
  BOOL v=CGPreflightScreenCaptureAccess(),t=AXIsProcessTrusted();
- self.videoButton.title=v?@"Screen Recording enabled":@"Allow Screen Recording";
- self.touchButton.title=t?@"Accessibility enabled":@"Allow Accessibility";
- self.videoButton.enabled=!v;self.touchButton.enabled=!t;
+ [self permissionState:v touch:t];
 }
 -(void)video:(id)sender{
- self.label.stringValue=@"Enable TabView in Screen & System Audio Recording. Reopen TabView if requested. For touch, click Allow Accessibility.";
+ [self choosePage:self.sections[TVPermissions]];
  if(!CGPreflightScreenCaptureAccess()&&!CGRequestScreenCaptureAccess())
   [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
  [self refreshPermissions];
 }
 -(void)touchAccess:(id)sender{
- self.label.stringValue=@"Allow TabView to control your Mac for touch and typing. Return here after approving the system prompt.";
+
  if(!AXIsProcessTrusted()){
   if([NSUserDefaults.standardUserDefaults boolForKey:@"requestedTouch"])
    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
@@ -286,7 +245,7 @@ static BOOL tappedFocusedInput(CGPoint point){
   return;
  }
  self.hiddenPanel=0;
- self.panelButton.title=@"Turn off Mac display";
+ self.panelButton.title=@"Turn Off";self.panelButton.accessibilityLabel=@"Turn off Mac display";
 }
 -(void)togglePanel:(id)sender{
  if(self.hiddenPanel){[self restorePanel];return;}
@@ -297,7 +256,7 @@ static BOOL tappedFocusedInput(CGPoint point){
   if(!CGDisplayIsBuiltin(ids[i]))continue;
   if(!panelEnabled(ids[i],NO))break;
   self.hiddenPanel=ids[i];
-  self.panelButton.title=@"Turn on Mac display";
+  self.panelButton.title=@"Turn On";self.panelButton.accessibilityLabel=@"Turn on Mac display";
   return;
  }
  self.label.stringValue=@"macOS could not switch off the built-in display.";
@@ -310,35 +269,48 @@ static BOOL tappedFocusedInput(CGPoint point){
  if(self.activity){[NSProcessInfo.processInfo endActivity:self.activity];self.activity=nil;}
  [self.drag cancel];self.touchClient=nil;
  self.key=nil;self.launched=NO;
- if(self.wifi)self.discovery.status.stringValue=@"Discovery off";
+ if(self.wifi)self.discovery.status.stringValue=@"Nearby devices";
  [self.wifi close];self.wifi=nil;
  self.discovery.button.enabled=YES;self.forgetButton.enabled=YES;
  [self.stream stopCaptureWithCompletionHandler:^(NSError *e){}]; self.stream=nil;
  if(self.sock>=0){shutdown(self.sock,SHUT_RDWR);close(self.sock);self.sock=-1;}
  if(self.port)adb(@[@"-s",self.serial,@"reverse",@"--remove",self.port]);
- self.port=nil;self.screen=nil;self.frame=nil;self.button.title=@"Start"; self.button.enabled=YES;self.orientation.enabled=YES;
+ self.port=nil;self.screen=nil;self.frame=nil;self.sessionLive=NO;self.activeSize=nil;
+ [self updateDisplay];if(!self.hiddenPanel)[self showHint];
 }
--(void)fail:(NSString*)s{[self stop]; self.label.stringValue=s;}
+-(void)fail:(NSString*)s{[self stop]; if(!self.hiddenPanel)self.label.stringValue=s;}
 -(void)start:(id)sender{
- if(self.screen){[self fail:@"Disconnected. Click Start to reconnect."];return;}
+ if(self.screen){[self stop];return;}
  if(!CGPreflightScreenCaptureAccess()){[self stop];[self video:nil];return;}
- if(!self.wifi){
- [self.discovery stop:@"Discovery off"];
- NSString *devices=adb(@[@"devices"]);
- if([devices containsString:@"unauthorized"]){[self fail:@"Approve USB debugging on the tablet for this Mac, then click Start again."];return;}
- self.serial=adb(@[@"-d",@"get-serialno"]);
- if(!self.serial.length||[self.serial isEqual:@"unknown"]){[self fail:@"Connect one Galaxy Tab A9 with a data cable. Open TabView on the tablet and check USB debugging."];return;}
- NSString *model=adb(@[@"-d",@"shell",@"getprop",@"ro.product.model"]);
- if(!([model isEqual:@"SM-X115"]||[model isEqual:@"SM-X110"])){[self fail:@"This version supports Galaxy Tab A9 models SM-X110 and SM-X115."];return;}
- if(![adb(@[@"-d",@"shell",@"pm",@"path",@"local.tabview.a9"]) hasPrefix:@"package:"]){[self fail:@"Install TabView.apk on your tablet. Open it, then click Start again."];return;}
- }
- self.discovery.button.enabled=NO;self.forgetButton.enabled=NO;
  if(self.wifi)self.orientation.selectedSegment=0;
- const NSUInteger frameWidth=self.orientation.selectedSegment==1?640:1340;
- const NSUInteger frameHeight=self.orientation.selectedSegment==1?1072:800;
+ BOOL portrait=self.orientation.selectedSegment==1;
+ NSUInteger w=self.wifi.frameWidth,h=self.wifi.frameHeight;
+ if(!self.wifi){
+ [self.discovery stop:@"Nearby devices"];
+ NSString *devices=adb(@[@"devices"]);
+ if([devices containsString:@"unauthorized"]){[self fail:@"Approve USB debugging on the tablet for this Mac, then click Start Display again."];return;}
+ self.serial=adb(@[@"-d",@"get-serialno"]);
+ if(!self.serial.length||[self.serial isEqual:@"unknown"]){[self fail:@"Connect one Android device with a data cable. Open TabView and check USB debugging."];return;}
+ if(![adb(@[@"-s",self.serial,@"shell",@"pm",@"path",@"local.tabview.a9"]) hasPrefix:@"package:"]){[self fail:@"Install TabView.apk on your Android device. Open it, then click Start Display again."];return;}
+ NSString *receiver=@"local.tabview.a9/.Resolution";
+ NSString *reply=adb(@[@"-s",self.serial,@"shell",@"am",@"broadcast",@"--include-stopped-packages",@"-n",receiver,@"--ez",@"portrait",portrait?@"true":@"false"]);
+ if(!TVReadSize(reply,portrait,&w,&h)){
+  // Only a confirmed pre-negotiation A9 installation may use legacy fixed modes.
+  NSString *components=adb(@[@"-s",self.serial,@"shell",@"cmd",@"package",@"query-receivers",@"--brief",@"-n",receiver]);
+  NSString *model=adb(@[@"-s",self.serial,@"shell",@"getprop",@"ro.product.model"]);
+  if(![components isEqual:@"No receivers found"]||!([model isEqual:@"SM-X115"]||[model isEqual:@"SM-X110"])){
+   [self fail:@"No compatible display size reported. Update and open TabView on Android, then retry."];return;
+  }
+  w=portrait?640:1340;h=portrait?1072:800;
+ }
+ }else if(!w&&!h){w=1340;h=800;} // Original Wi-Fi protocol.
+ if(!TVValidSize(w,h)||(!portrait&&w<h)){[self fail:@"Unsupported Android display size."];return;}
+ self.discovery.button.enabled=NO;self.forgetButton.enabled=NO;
+ const NSUInteger frameWidth=w,frameHeight=h;
  self.orientation.enabled=NO;
  CGDirectDisplayID orig=CGMainDisplayID();int width=CGDisplayBounds(orig).size.width;self.screen=virtualScreen(frameWidth,frameHeight);if(!self.screen){[self fail:@"macOS could not create a virtual screen."];return;}
- self.button.title=@"Stop";self.label.stringValue=@"Connecting the second screen…";
+ self.activeSize=[NSString stringWithFormat:@"%lu × %lu",(unsigned long)frameWidth,(unsigned long)frameHeight];
+ [self updateDisplay];self.label.stringValue=@"Connecting the second screen…";
  self.key=NSUUID.UUID.UUIDString;
  NSString *k=self.key;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
@@ -360,7 +332,7 @@ static BOOL tappedFocusedInput(CGPoint point){
  }
  break;}}
  if(modes)CFRelease(modes);
- if(!modeApplied){[self fail:@"macOS could not set the selected display size. Click Start to retry."];return;}
+ if(!modeApplied){[self fail:@"macOS could not set the selected display size. Click Start Display to retry."];return;}
  [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *c,NSError *e){
  dispatch_async(dispatch_get_main_queue(),^{
  if(self.key!=k)return;
@@ -368,7 +340,7 @@ static BOOL tappedFocusedInput(CGPoint point){
  CGDisplayModeRef active=CGDisplayCopyDisplayMode(d.displayID);
  BOOL correct=active&&CGDisplayModeGetWidth(active)==frameWidth&&CGDisplayModeGetHeight(active)==frameHeight&&CGDisplayModeGetPixelWidth(active)==frameWidth&&CGDisplayModeGetPixelHeight(active)==frameHeight;
  if(active)CFRelease(active);
- if(!correct){[self fail:@"macOS selected a different display size. Click Start to retry."];return;}
+ if(!correct){[self fail:@"macOS selected a different display size. Click Start Display to retry."];return;}
  [self capture:d width:frameWidth height:frameHeight];return;}
  [self fail:e.localizedDescription?:@"No separate screen detected. Check Displays and disable mirroring."];
  });}];});
@@ -407,7 +379,7 @@ static BOOL push(int fd,NSData *data){
    if(action==4&&(x<1||x>4))return;
   }else if(action>=9&&action<=11){
    if(x>65535||y>65535||(action==10?(dy < -5000||dy>5000||!dy):dy!=0))return;
-  }else if(x>65535||y>65535||!(((action==1||(action>=5&&action<=7))&&dy==0)||((action==2||action==8)&&dy>=-1340&&dy<=1340&&dy)))return;
+  }else if(x>65535||y>65535||!(((action==1||(action>=5&&action<=7))&&dy==0)||((action==2||action==8)&&dy>=-4096&&dy<=4096&&dy)))return;
   dispatch_async(dispatch_get_main_queue(),^{
    if(self.key!=key||self.touchClient!=client||!self.screen||!AXIsProcessTrusted())return;
    CGDirectDisplayID display=[self.screen displayID];
@@ -431,6 +403,7 @@ static BOOL push(int fd,NSData *data){
    }
    CGRect r=CGDisplayBounds(display);
    if(CGRectIsEmpty(r))return;
+   if((action==2&&abs(dy)>r.size.height)||(action==8&&abs(dy)>r.size.width))return;
    CGPoint point=CGPointMake(r.origin.x+round(x*(r.size.width-1)/65535.0),
                              r.origin.y+round(y*(r.size.height-1)/65535.0));
    if(action>=5&&action<=7){[self.drag handle:action point:point];return;}
@@ -528,9 +501,15 @@ static BOOL push(int fd,NSData *data){
   return;
  }
  #define SET(p,v) VTSessionSetProperty(enc,kVTCompressionPropertyKey_##p,(__bridge CFTypeRef)(v))
- SET(MaxFrameDelayCount,@1);SET(RealTime,@YES);SET(AllowFrameReordering,@NO);SET(ExpectedFrameRate,@60);SET(AverageBitRate,@16000000);SET(MaxKeyFrameInterval,@60);
+ // Preserve the A9 baseline, increasing bitrate with linear screen size.
+ NSNumber *bitrate=@(lrint(16000000.0*MAX(1.0,sqrt(frameWidth*frameHeight/(1340.0*800.0)))));
+ SET(MaxFrameDelayCount,@1);SET(RealTime,@YES);SET(AllowFrameReordering,@NO);SET(ExpectedFrameRate,@60);SET(AverageBitRate,bitrate);SET(MaxKeyFrameInterval,@60);
  VTSessionSetProperty(enc,kVTCompressionPropertyKey_ProfileLevel,kVTProfileLevel_H264_High_AutoLevel);
- VTCompressionSessionPrepareToEncodeFrames(enc);
+ if(VTCompressionSessionPrepareToEncodeFrames(enc)!=noErr){
+  VTCompressionSessionInvalidate(enc);CFRelease(enc);
+  dispatch_async(dispatch_get_main_queue(),^{if(self.key==k)[self fail:@"This Mac could not encode the requested Android resolution. Try a lower display size."];});
+  return;
+ }
  NSObject *client=[NSObject new];
  int input=wifi?-1:dup(fd);
  if(input>=0&&self.key==k){
@@ -598,7 +577,7 @@ static BOOL push(int fd,NSData *data){
   if(![wifi write:frame]){atomic_store(&failed,true);return;}
  }else if(!push(fd,[NSData dataWithBytes:&size length:4])||!push(fd,packet)){atomic_store(&failed,true);return;}
  self.lastSentUS=TVClockUS();
- if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=[NSString stringWithFormat:@"Streaming over %@  •  %lu × %lu  •  up to 60 FPS\n%@",wifi?@"Wi-Fi":@"USB",(unsigned long)frameWidth,(unsigned long)frameHeight,AXIsProcessTrusted()?@"Tap to click. Swipe to scroll. Pinch to zoom.":@"For touch, allow TabView in Privacy & Security > Accessibility."];}});}});
+ if(!self.launched)dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=YES;self.label.stringValue=AXIsProcessTrusted()?@"Tap to click. Swipe to scroll. Pinch to zoom.":@"Open Permissions and allow Accessibility for touch and typing.";}});}});
  if(e){NSLog(@"TabView encode error %d",(int)e);break;}
  }}
  if(!wifi)shutdown(fd,SHUT_RDWR);
@@ -611,6 +590,7 @@ static BOOL push(int fd,NSData *data){
   BOOL live=[self liveTablet];
   if(self.hiddenPanel&&(!live||self.lidClosed||CGDisplayIsActive(self.hiddenPanel)))[self restorePanel];
   self.panelButton.enabled=self.hiddenPanel||(!self.lidClosed&&live);
+  if(live!=self.sessionLive){self.sessionLive=live;[self updateDisplay];}
   if(self.inputFocused&&(!self.lidClosed||externalKeyboardPresent())){
    self.inputFocused=NO;
    self.inputSeq++;
@@ -640,10 +620,11 @@ static BOOL push(int fd,NSData *data){
  dispatch_queue_t q=dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0);
  dispatch_async(q,^{while(k==self.key){int c=accept(fd,NULL,NULL);if(c<0)break;dispatch_async(q,^{[self client:c session:k width:frameWidth height:frameHeight wifi:nil];close(c);dispatch_async(dispatch_get_main_queue(),^{if(k==self.key){self.launched=NO;self.label.stringValue=@"Waiting for the tablet. Check the USB cable and open TabView.";}});});}});
  self.label.stringValue=@"Opening TabView on your tablet…";
+ BOOL portrait=self.orientation.selectedSegment==1;
  NSString *serial=self.serial,*link=self.port,*destination=[NSString stringWithFormat:@"tcp:%u",ntohs(a.sin_port)];
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
  NSString *receiver=@"local.tabview.a9/.Display";
- NSArray *launch=@[@"-s",serial,@"shell",@"am",@"start",@"-n",receiver,@"--es",@"session",k,@"--ei",@"port",port,@"--ei",@"width",@(frameWidth).stringValue,@"--ei",@"height",@(frameHeight).stringValue];
+ NSArray *launch=@[@"-s",serial,@"shell",@"am",@"start",@"-n",receiver,@"--es",@"session",k,@"--ei",@"port",port,@"--ei",@"width",@(frameWidth).stringValue,@"--ei",@"height",@(frameHeight).stringValue,@"--ez",@"portrait",portrait?@"true":@"false"];
  adb(launch);BOOL retry=NO;
  while(self.key==k){@autoreleasepool{sleep(4);if(self.key!=k)break;
  if(![adb(@[@"-s",serial,@"get-state"]) isEqual:@"device"]){retry=YES;

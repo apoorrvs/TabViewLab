@@ -1,6 +1,10 @@
 #import <Network/Network.h>
 #import <time.h>
 
+static inline BOOL TVValidSize(NSUInteger w,NSUInteger h){
+ return w>=240 && h>=240 && w<=4096 && h<=4096 && !((w|h)&1) && w*h<=4096*2160;
+}
+
 static int64_t TVClockUS(void){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)/1000;}
 
 // Keep at most three writes in flight. End a stalled stream rather than
@@ -9,6 +13,7 @@ static int64_t TVClockUS(void){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
 @property(nonatomic,strong) nw_connection_t conn;
 @property(nonatomic,strong) dispatch_semaphore_t room;
 @property(nonatomic) int64_t offset;
+@property(nonatomic) NSUInteger frameWidth,frameHeight;
 @property(atomic) BOOL failed,waiting;
 @end
 @implementation TVWiFi

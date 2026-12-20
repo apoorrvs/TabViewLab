@@ -1,6 +1,5 @@
 package local.tabview.a9;
 
-import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.widget.Button;
@@ -15,18 +14,14 @@ final class Discovery {
  private final Runnable expiry=this::stop;
  private volatile Registration current;
  private final Display display;
+ private final Button forget;
 
- Discovery(Display context,LinearLayout box){
+ Discovery(Display context,Setup setup,LinearLayout box){
   display=context;
   nsd=context.getSystemService(NsdManager.class);
-  button=new Button(context);
-  button.setAllCaps(false);
-  button.setText("Show on local network for 60 seconds");
+  button=setup.action(box,"Show on local network for 60 seconds",true);
   button.setOnClickListener(v->{if(current==null)start();else stop();});
-  box.addView(button);
-  Button identity=new Button(context);
-  identity.setAllCaps(false);
-  identity.setText("Show tablet identity");
+  Button identity=setup.action(box,"Show tablet identity",false);
   identity.setOnClickListener(v->{
    identity.setEnabled(false);
    identity.setText("Checking tablet key…");
@@ -45,24 +40,37 @@ final class Discovery {
     }
    },"tablet-identity").start();
   });
-  box.addView(identity);
-  Button forget=new Button(context);
-  forget.setText("Forget paired Mac");
+  forget=setup.action(box,"Forget paired Mac",false);
+  updatePairing();
   forget.setOnClickListener(v->new android.app.AlertDialog.Builder(context)
    .setMessage("Remove the saved Mac and stop discovery?")
-   .setPositiveButton("Forget",(d,i)->{stop();context.getSharedPreferences("peers",0).edit().clear().apply();})
+   .setPositiveButton("Forget",(d,i)->{stop();context.getSharedPreferences("peers",0).edit().clear().apply();updatePairing();})
    .setNegativeButton("Cancel",null).show());
-  box.addView(forget);
  }
 
 
- private final class Registration implements NsdManager.RegistrationListener {
+ private void updatePairing(){
+  forget.setVisibility(display.getSharedPreferences("peers",0).contains("mac")?Button.VISIBLE:Button.GONE);
+ }
+
+ private final class Registration implements NsdManager.RegistrationListener,Runnable {
+  final long deadline=android.os.SystemClock.uptimeMillis()+60000;
+  String name;
+  boolean verifying;
+  public void run(){
+   if(current!=this||verifying)return;
+   long left=deadline-android.os.SystemClock.uptimeMillis();
+   if(left<=0)return;
+   button.setText(name+"   •   "+((left+999)/1000)+" s   •   Stop discovery");
+   button.postDelayed(this,Math.min(1000,left));
+  }
   final Pairing pair=new Pairing(button);
 
   public void onServiceRegistered(NsdServiceInfo service){
    button.post(()->{
     if(current!=this)return;
-    button.setText(service.getServiceName()+"   •   Stop discovery");
+    name=service.getServiceName();
+    run();
    });
   }
   public void onRegistrationFailed(NsdServiceInfo service,int code){
@@ -96,6 +104,8 @@ final class Discovery {
    public void connected(){
     if(current!=reg)return;
     button.removeCallbacks(expiry);
+    reg.verifying=true;
+    button.removeCallbacks(reg);
     button.postDelayed(expiry,120000);
     button.setText("Verifying Mac… Tap to cancel");
    }
@@ -107,6 +117,7 @@ final class Discovery {
       service.setServiceName("TabView-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(java.util.Locale.ROOT));
       service.setServiceType("_tabview._tcp.");
       service.setPort(port);
+      service.setAttribute("size1","1");
       button.setText("Starting discovery… Tap to stop");
       nsd.registerService(service,NsdManager.PROTOCOL_DNS_SD,current);
      }catch(IllegalArgumentException|IllegalStateException|SecurityException e){
@@ -121,7 +132,9 @@ final class Discovery {
   if(old==null)return;
   current=null;
   button.removeCallbacks(expiry);
+  button.removeCallbacks(old);
   old.pair.close();
+  updatePairing();
   display.endWifi();
   try{if(nsd!=null)nsd.unregisterService(old);}
   catch(IllegalArgumentException|IllegalStateException|SecurityException ignored){}
