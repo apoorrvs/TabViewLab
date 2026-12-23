@@ -15,6 +15,13 @@ The [Adaptive preview](#build-from-source) adds automatic sizing, a new Mac inte
 
 **Upgrading from 2.8?** Update both apps together. The TabView Discovery preview has separate permissions and pairing. If you used the preview, pair again in TabView 3.0.
 
+## TabView Adaptive preview
+
+<p align="center">
+  <a href="docs/screenshots/mac.png"><img src="docs/screenshots/mac.png" width="45%" alt="Mac USB display controls for orientation, automatic resolution and the built-in screen"></a>
+  <a href="docs/screenshots/android.png"><img src="docs/screenshots/android.png" width="53.5%" alt="Android Wi-Fi setup on a Galaxy Tab A9 with instructions for pairing with a Mac"></a>
+</p>
+
 ## Quick start
 
 1. **Mac.** Open the DMG, drag TabView into Applications, eject the image and open the app. The Mac build is ad hoc signed and has no Apple notarisation. Check the download source before opening.
